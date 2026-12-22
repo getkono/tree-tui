@@ -2,7 +2,6 @@
 name = "tree-tui"
 version = "0.3.2"
 edition = "2024"
-rust-version = "1.92"                  # floor is set by the karet chain (edition 2024 + ratatui 0.30)
 description = "An interactive terminal UI for visualizing directories: code, size, and git stats."
 authors = ["Justin Chung"]
 license = "MIT OR Apache-2.0"
