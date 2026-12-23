@@ -97,6 +97,7 @@ mise run install   # cargo install --path . --force  →  installs the `tree` bi
 tree [dir]           # explore [dir] (default: .) through swappable lenses
 tree --icons <tier>  # glyph tier: unicode (default), nerd, or ascii
 tree --hide <list>   # start with line facets hidden in the code lens: test, generated, bench, comment, blank
+tree -e <path>       # start with <path> excluded from the totals; repeatable (long form: --exclude)
 tree -V, --version   # print version + build info (commit, build time, profile, rustc, target)
 tree -h, --help      # print usage
 ```
@@ -107,6 +108,10 @@ The syntax is strict: at most one directory, no unknown flags. Anything else pri
 renders on any terminal. `--icons nerd` gives per-file-type icons but needs a
 [Nerd Font](https://www.nerdfonts.com), and shows tofu without one; `--icons ascii` drops to plain
 characters. Set `TREE_TUI_ICONS` to make the choice stick.
+
+`--exclude` is the `x` key applied at startup: the file or directory stays in the tree, dimmed and
+subtracted from every total, until `x` brings it back. Paths are relative to `[dir]`, one per flag:
+`tree ~/repo -e docs/ -e vendor/`. One that does not exist, or is not inside `[dir]`, is an error.
 
 ### Keybindings
 
@@ -125,6 +130,7 @@ characters. Set `TREE_TUI_ICONS` to make the choice stick.
 | `s` | cycle the sort column (within the lens) |
 | `r` | reverse the sort order |
 | `z` | hide rows that are zero under the active lens |
+| `x` | exclude the selected row from the totals, or include it again |
 | `t` / `n` / `o` / `c` / `b` | hide / show test / generated / bench+example / comment / blank lines in the code lens (or click the header chip) |
 | `p` / `Tab` | toggle the preview pane |
 | drag | drag the divider between the tree and the preview to resize them |
