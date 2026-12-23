@@ -2627,40 +2627,38 @@ dependencies = [
 
 [[package]]
 name = "karet-core"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "694e25705e05636582f1dd8e819ae93239abfb956e192845eeb732ae4e197133"
-dependencies = [
- "thiserror 2.0.21",
-]
+checksum = "cc82b4ec29faac277d2ba2fa541949f8482b62df7a72e1866861c150a847c90f"
 
 [[package]]
 name = "karet-editor"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cec4699d8a3b1524e7a14abbf514834db572a45edb9b076d248c06250f9321b7"
+checksum = "895db17440810f5e1fb5e88d1420804ef9472e329b39739a2485aa36b4999d53"
 dependencies = [
  "karet-core",
- "karet-syntax",
  "karet-text",
  "karet-theme",
  "ratatui",
+ "unicode-segmentation",
  "unicode-width",
 ]
 
 [[package]]
 name = "karet-filetype"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9560a9b9769a92f786ff34fefa955899f3199369c703120a7ed1941077b69dd1"
+checksum = "710ea4b391a59821d16eab505504c185f2711f6a242541a5ccde829a22db0ef8"
 
 [[package]]
 name = "karet-fileview"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bef02f0738981c0397a62bc2144440a98f581cc16cde008b01e2e8501b7f069"
+checksum = "9b652dbd5685fff285f4920969e41b6ebc7f34b2dee2a3796d21014c4ff7704c"
 dependencies = [
  "base64",
+ "flate2",
  "gamut",
  "karet-core",
  "karet-filetype",
@@ -2671,9 +2669,9 @@ dependencies = [
 
 [[package]]
 name = "karet-pdf"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65757caa68c88dbdad0492e73cddf2433b1ca204fb5523c62b8fbbd957f6a01f"
+checksum = "6704ff5a46a5039b601440599e5f55c38aedf5e102b31885a3a24d90f0c54388"
 dependencies = [
  "hayro",
  "thiserror 2.0.21",
@@ -2681,9 +2679,9 @@ dependencies = [
 
 [[package]]
 name = "karet-syntax"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8706a90aded45da47912b5e79511e8ea7c47627ff74f2b854a2c38348ec81a3"
+checksum = "41c29b525724bcbec5c9c07b1eed3757f3a10cc54c900eb046a780df9cf55be2"
 dependencies = [
  "karet-core",
  "karet-treesitter",
@@ -2692,34 +2690,34 @@ dependencies = [
 
 [[package]]
 name = "karet-text"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ea19659e91e0d02fa3b0c7d78a9d900612eea8436f3d06834fed37343da36f2"
+checksum = "5cc119739e66ae9ee8fa0f561908320138e95536ee24b422e76ceb071964b566"
 dependencies = [
  "karet-core",
  "memchr",
  "ropey",
  "tempfile",
  "thiserror 2.0.21",
+ "unicode-segmentation",
 ]
 
 [[package]]
 name = "karet-theme"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f2bfcbf40155c73f01b3b9c64e835fa34a5bb42de6b4d104be79d481acde0b8"
+checksum = "9ef539b41fc5ca328d6522ed10ade9dece96b121c2851ee7bb72c9a37b6ce567"
 dependencies = [
  "karet-core",
- "palette",
  "ratatui",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "karet-treesitter"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a252573a9301a1b26be8126c11ec748e10e44a26b23e908a3f3c15c902b42a4c"
+checksum = "f9319591318ad7011d6d45c7a11e354c82907c698bdb2abf82bb60a65da686e8"
 dependencies = [
  "cc",
  "codebook-tree-sitter-latex",
@@ -3215,7 +3213,6 @@ dependencies = [
  "libm",
  "palette_derive",
  "palette_math",
- "phf 0.13.1",
 ]
 
 [[package]]

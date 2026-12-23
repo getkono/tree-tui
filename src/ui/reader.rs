@@ -480,15 +480,13 @@ impl Reader {
                 search
                     .matches
                     .iter()
-                    .filter_map(|&line| {
+                    .map(|&line| {
                         let line = line as u32;
-                        Range::new(LineCol::new(line, 0), LineCol::new(line + 1, 0))
-                            .ok()
-                            .map(|range| Decoration {
-                                range,
-                                kind: DecorationKind::LineBackground,
-                                role: Some(ThemeRole::SearchMatch),
-                            })
+                        Decoration::new(
+                            Range::new(LineCol::new(line, 0), LineCol::new(line + 1, 0)),
+                            DecorationKind::LineBackground,
+                            Some(ThemeRole::SearchMatch),
+                        )
                     })
                     .collect()
             })
@@ -606,7 +604,11 @@ mod tests {
 
     /// A reader over synthetic text, bypassing the filesystem.
     fn reader_with(lines: usize) -> Reader {
-        let source: String = (0..lines).map(|i| format!("line {i} content\n")).collect();
+        reader_over((0..lines).map(|i| format!("line {i} content\n")).collect())
+    }
+
+    /// A reader over `source`, treated as a Rust file.
+    fn reader_over(source: String) -> Reader {
         let bytes = source.into_bytes();
         let doc = FileDoc::prepare(
             Path::new("/proj/src/main.rs"),
@@ -661,13 +663,24 @@ mod tests {
     /// Drive the view through one render so its viewport is known, then read the
     /// top line.
     fn rendered_top(reader: &mut Reader) -> usize {
+        rendered(reader);
+        reader.top() as usize
+    }
+
+    /// Draw the reader at 80x12 and return the painted cells.
+    fn rendered(reader: &mut Reader) -> ratatui::buffer::Buffer {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
         let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
         terminal
             .draw(|frame| render(frame, reader, frame.area()))
             .unwrap();
-        reader.top() as usize
+        terminal.backend().buffer().clone()
+    }
+
+    /// The text painted on row `y`.
+    fn row_text(buf: &ratatui::buffer::Buffer, y: u16) -> String {
+        (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
     }
 
     #[test]
@@ -750,6 +763,33 @@ mod tests {
         }
         reader.handle_key(key(KeyCode::Enter));
         assert!(reader.search.as_ref().unwrap().matches.is_empty());
+    }
+
+    #[test]
+    fn folding_everything_leaves_an_outline() {
+        let mut reader =
+            reader_over("fn first() {\n    one();\n}\n\nfn second() {\n    two();\n}\n".into());
+        let painted = |reader: &mut Reader| {
+            let buf = rendered(reader);
+            (0..buf.area.height)
+                .map(|y| row_text(&buf, y))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for c in "zM".chars() {
+            reader.handle_key(key(KeyCode::Char(c)));
+        }
+        let outline = painted(&mut reader);
+        assert!(outline.contains("fn first()"), "{outline}");
+        assert!(outline.contains("fn second()"), "{outline}");
+        assert!(!outline.contains("one();"), "{outline}");
+        assert!(!outline.contains("two();"), "{outline}");
+
+        for c in "zR".chars() {
+            reader.handle_key(key(KeyCode::Char(c)));
+        }
+        let open = painted(&mut reader);
+        assert!(open.contains("one();") && open.contains("two();"), "{open}");
     }
 
     #[test]
