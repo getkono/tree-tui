@@ -2,10 +2,10 @@
 
 use std::sync::OnceLock;
 
+use hangshu::Language;
 use karet_filetype::IconStyle;
 
 use ratatui::style::Color;
-use tokei::LanguageType;
 
 use crate::model::{SubKey, Tint};
 
@@ -82,45 +82,50 @@ pub const DEL: Color = Color::Rgb(243, 139, 168); // red
 pub const SIZE: Color = Color::Rgb(250, 179, 135); // peach
 pub const STATUS: Color = Color::Rgb(249, 226, 175); // amber
 
+/// The colors of popular languages, by hangshu's name for them.
+const LANGUAGE_COLORS: &[(&[&str], Color)] = &[
+    (&["Rust"], Color::Rgb(222, 165, 132)),
+    (&["Python"], Color::Rgb(75, 139, 190)),
+    (&["JavaScript", "JSX"], Color::Rgb(240, 219, 79)),
+    (&["TypeScript", "TSX"], Color::Rgb(49, 120, 198)),
+    (&["Go"], Color::Rgb(0, 173, 216)),
+    (&["C", "C Header"], Color::Rgb(120, 140, 165)),
+    (&["C++", "C++ Header"], Color::Rgb(243, 75, 125)),
+    (&["C#"], Color::Rgb(150, 90, 190)),
+    (&["Java"], Color::Rgb(176, 114, 25)),
+    (&["Kotlin"], Color::Rgb(169, 123, 255)),
+    (&["Pkl"], Color::Rgb(107, 149, 67)),
+    (&["Ruby"], Color::Rgb(204, 52, 45)),
+    (&["PHP"], Color::Rgb(119, 123, 180)),
+    (&["HTML"], Color::Rgb(228, 77, 38)),
+    (&["CSS", "Sass", "SCSS", "LESS"], Color::Rgb(150, 120, 200)),
+    (&["Swift"], Color::Rgb(240, 81, 56)),
+    (&["Scala"], Color::Rgb(199, 42, 32)),
+    (&["Haskell"], Color::Rgb(140, 120, 180)),
+    (&["OCaml"], Color::Rgb(238, 106, 26)),
+    (&["Elixir"], Color::Rgb(150, 116, 170)),
+    (&["Erlang"], Color::Rgb(168, 47, 55)),
+    (&["Clojure"], Color::Rgb(99, 179, 60)),
+    (&["Lua"], Color::Rgb(120, 120, 220)),
+    (&["Markdown"], Color::Rgb(150, 150, 150)),
+    (&["JSON", "YAML", "TOML", "XML"], Color::Rgb(180, 142, 173)),
+    (&["SQL"], Color::Rgb(227, 131, 38)),
+    (&["Shell", "Bash", "Zsh"], Color::Rgb(137, 224, 81)),
+    (&["Dockerfile"], Color::Rgb(60, 150, 220)),
+    (&["Vue"], Color::Rgb(65, 184, 131)),
+    (&["Svelte"], Color::Rgb(255, 62, 0)),
+    (&["Zig"], Color::Rgb(247, 164, 29)),
+    (&["Dart"], Color::Rgb(0, 180, 171)),
+    (&["R"], Color::Rgb(100, 150, 220)),
+    (&["Julia"], Color::Rgb(150, 110, 200)),
+];
+
 /// A recognizable color for popular languages; a stable hashed color otherwise.
-pub fn language_color(lang: LanguageType) -> Color {
-    use LanguageType as L;
-    match lang {
-        L::Rust => Color::Rgb(222, 165, 132),
-        L::Python => Color::Rgb(75, 139, 190),
-        L::JavaScript | L::Jsx => Color::Rgb(240, 219, 79),
-        L::TypeScript | L::Tsx => Color::Rgb(49, 120, 198),
-        L::Go => Color::Rgb(0, 173, 216),
-        L::C | L::CHeader => Color::Rgb(120, 140, 165),
-        L::Cpp | L::CppHeader => Color::Rgb(243, 75, 125),
-        L::CSharp => Color::Rgb(150, 90, 190),
-        L::Java => Color::Rgb(176, 114, 25),
-        L::Kotlin => Color::Rgb(169, 123, 255),
-        L::Ruby => Color::Rgb(204, 52, 45),
-        L::Php => Color::Rgb(119, 123, 180),
-        L::Html => Color::Rgb(228, 77, 38),
-        L::Css | L::Sass | L::Less => Color::Rgb(150, 120, 200),
-        L::Swift => Color::Rgb(240, 81, 56),
-        L::Scala => Color::Rgb(199, 42, 32),
-        L::Haskell => Color::Rgb(140, 120, 180),
-        L::OCaml => Color::Rgb(238, 106, 26),
-        L::Elixir => Color::Rgb(150, 116, 170),
-        L::Erlang => Color::Rgb(168, 47, 55),
-        L::Clojure => Color::Rgb(99, 179, 60),
-        L::Lua => Color::Rgb(120, 120, 220),
-        L::Markdown => Color::Rgb(150, 150, 150),
-        L::Json | L::Yaml | L::Toml | L::Xml => Color::Rgb(180, 142, 173),
-        L::Sql => Color::Rgb(227, 131, 38),
-        L::Sh | L::Bash | L::Zsh => Color::Rgb(137, 224, 81),
-        L::Dockerfile => Color::Rgb(60, 150, 220),
-        L::Vue => Color::Rgb(65, 184, 131),
-        L::Svelte => Color::Rgb(255, 62, 0),
-        L::Zig => Color::Rgb(247, 164, 29),
-        L::Dart => Color::Rgb(0, 180, 171),
-        L::R => Color::Rgb(100, 150, 220),
-        L::Julia => Color::Rgb(150, 110, 200),
-        _ => hashed_color(lang.name()),
-    }
+pub fn language_color(lang: Language) -> Color {
+    LANGUAGE_COLORS
+        .iter()
+        .find(|(names, _)| names.contains(&lang.name()))
+        .map_or_else(|| hashed_color(lang.name()), |&(_, color)| color)
 }
 
 fn hashed_color(name: &str) -> Color {
@@ -133,69 +138,6 @@ fn hashed_color(name: &str) -> Color {
     }
     let index = 17 + (hash % (231 - 17));
     Color::Indexed(index as u8)
-}
-
-/// A human-friendly display name (tokei's `name()` is SCREAMING-cased).
-pub fn language_label(lang: LanguageType) -> String {
-    use LanguageType as L;
-    let curated = match lang {
-        L::Rust => "Rust",
-        L::Python => "Python",
-        L::JavaScript => "JavaScript",
-        L::Jsx => "JSX",
-        L::TypeScript => "TypeScript",
-        L::Tsx => "TSX",
-        L::Go => "Go",
-        L::C => "C",
-        L::CHeader => "C Header",
-        L::Cpp => "C++",
-        L::CppHeader => "C++ Header",
-        L::CSharp => "C#",
-        L::Java => "Java",
-        L::Kotlin => "Kotlin",
-        L::Ruby => "Ruby",
-        L::Php => "PHP",
-        L::Html => "HTML",
-        L::Css => "CSS",
-        L::Sass => "Sass",
-        L::Less => "Less",
-        L::Swift => "Swift",
-        L::Scala => "Scala",
-        L::Haskell => "Haskell",
-        L::OCaml => "OCaml",
-        L::Elixir => "Elixir",
-        L::Erlang => "Erlang",
-        L::Clojure => "Clojure",
-        L::Lua => "Lua",
-        L::Markdown => "Markdown",
-        L::Json => "JSON",
-        L::Yaml => "YAML",
-        L::Toml => "TOML",
-        L::Xml => "XML",
-        L::Sql => "SQL",
-        L::Sh => "Shell",
-        L::Bash => "Bash",
-        L::Zsh => "Zsh",
-        L::Dockerfile => "Dockerfile",
-        L::Vue => "Vue",
-        L::Svelte => "Svelte",
-        L::Zig => "Zig",
-        L::Dart => "Dart",
-        _ => return prettify(lang.name()),
-    };
-    curated.to_string()
-}
-
-/// Title-case a SCREAMING name like `"AWK"` → `"Awk"` for uncurated languages.
-fn prettify(name: &str) -> String {
-    let mut chars = name.chars();
-    match chars.next() {
-        Some(first) => first
-            .to_uppercase()
-            .chain(chars.flat_map(char::to_lowercase))
-            .collect(),
-        None => String::new(),
-    }
 }
 
 /// Group an integer with thousands separators: `12345` → `"12,345"`.
@@ -265,6 +207,15 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    /// A name hangshu does not use would leave its color unreachable.
+    #[test]
+    fn every_colored_language_exists() {
+        for name in LANGUAGE_COLORS.iter().flat_map(|(names, _)| *names) {
+            let known = Language::named(name).map(Language::name);
+            assert_eq!(known, Some(*name));
+        }
+    }
 
     /// The portable tier must stay portable: nothing outside ASCII, so a terminal
     /// with no font support still gets a legible tree.

@@ -8,14 +8,15 @@ use std::time::Duration;
 use crate::ui::fileview::FileDoc;
 use crate::ui::fileview::{FileViewState, Stamp};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use hangshu::Counts;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::widgets::{Row, TableState};
 
 use crate::action::{self, Action};
 use crate::collect::LayerResult;
 use crate::model::{
-    self, ChurnData, CodeData, CodeNum, Facet, Hidden, Layer, Lens, NodeId, NodeKind, SortDir,
-    StatusData, SubKey, Tree,
+    self, ChurnData, CodeData, Facet, Hidden, Layer, Lens, NodeId, NodeKind, SortDir, StatusData,
+    SubKey, Tree,
 };
 use crate::scan::ScanOutcome;
 use crate::ui::HelpScroll;
@@ -966,19 +967,19 @@ impl Loaded {
     /// cached layer (zero until that layer is `Ready`).
     ///
     /// The code keys read the layer through [`Loaded::hidden`]: every column
-    /// drops lines carrying a hidden tag, and `lines` also drops the hidden
+    /// drops lines with a hidden role, and `lines` also drops the hidden
     /// kinds (comments, blanks) — whose own columns keep showing them. Share,
     /// sort, zero-hiding and exclusion all read through here, so they follow.
     pub fn value(&self, key: SubKey, id: NodeId) -> u128 {
         let code = || {
             self.code_at(id)
-                .map_or_else(CodeNum::default, |c| c.visible(self.hidden.tags()))
+                .map_or_else(Counts::default, |c| c.visible(self.hidden.roles()))
         };
         match key {
             SubKey::Bytes => self.tree.nodes[id].bytes as u128,
             SubKey::Files => self.tree.nodes[id].files as u128,
             SubKey::Name => 0,
-            SubKey::Lines => self.hidden.counted(code()).lines() as u128,
+            SubKey::Lines => self.hidden.counted(code()) as u128,
             SubKey::Code => code().code as u128,
             SubKey::Comments => code().comments as u128,
             SubKey::Blanks => code().blanks as u128,
@@ -1540,10 +1541,9 @@ mod tests {
     use super::*;
     use crate::action::Action;
     use crate::collect::LayerResult;
-    use crate::model::{CodeData, CodeNum, build_skeleton};
+    use crate::model::{CodeData, build_skeleton};
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use tokei::LanguageType;
 
     /// The Kitty flush must find nothing to draw while the help overlay is up:
     /// a placement sits above the cell buffer, so it would cover the popup.
@@ -2657,17 +2657,7 @@ mod tests {
     fn on_layer_caches_code_and_sorts_by_lines() {
         let mut app = sample_app();
         let mut files = HashMap::new();
-        let main = CodeData::untagged(
-            [(
-                LanguageType::Rust,
-                CodeNum {
-                    code: 100,
-                    comments: 0,
-                    blanks: 0,
-                },
-            )],
-            None,
-        );
+        let main = CodeData::sample(&[("a.rs", 100, 0, 0)]);
         files.insert(PathBuf::from("src/main.rs"), main);
         app.on_layer(LayerResult::Code {
             files,
@@ -2780,17 +2770,7 @@ mod tests {
         let mut files = HashMap::new();
         files.insert(
             PathBuf::from("src/main.rs"),
-            CodeData::untagged(
-                [(
-                    LanguageType::Rust,
-                    CodeNum {
-                        code: 10,
-                        comments: 0,
-                        blanks: 0,
-                    },
-                )],
-                None,
-            ),
+            CodeData::sample(&[("a.rs", 10, 0, 0)]),
         );
         app.on_layer(LayerResult::Code {
             files,
@@ -3083,14 +3063,6 @@ mod tests {
 
     // --- Line facets.
 
-    fn lines(code: usize, comments: usize, blanks: usize) -> CodeNum {
-        CodeNum {
-            code,
-            comments,
-            blanks,
-        }
-    }
-
     /// A loaded app with the code layer ready:
     /// - `src/a.rs`: 10 code, 50 comments, 0 blanks (60 lines)
     /// - `src/b.rs`: 30 code (30 lines)
@@ -3110,20 +3082,18 @@ mod tests {
             head: None,
         });
         app.pending_compute = None;
-        let rust = LanguageType::Rust;
-        let markdown = LanguageType::Markdown;
         let files = HashMap::from([
             (
                 PathBuf::from("src/a.rs"),
-                CodeData::untagged([(rust, lines(10, 50, 0))], Some(rust)),
+                CodeData::sample(&[("a.rs", 10, 50, 0)]),
             ),
             (
                 PathBuf::from("src/b.rs"),
-                CodeData::untagged([(rust, lines(30, 0, 0))], Some(rust)),
+                CodeData::sample(&[("b.rs", 30, 0, 0)]),
             ),
             (
                 PathBuf::from("notes.md"),
-                CodeData::untagged([(markdown, lines(0, 0, 5))], Some(markdown)),
+                CodeData::sample(&[("notes.md", 0, 0, 5)]),
             ),
         ]);
         app.on_layer(LayerResult::Code {
@@ -3276,27 +3246,18 @@ mod tests {
         }
     }
 
-    /// Hiding a *tag* drops its lines from every code column and from the
-    /// per-language split, not just from `lines`. (The layer and the hidden
-    /// set are built by hand, independent of the detectors.)
+    /// Hiding a *role* drops its lines from every code column and from the
+    /// per-language split, not just from `lines`.
     #[test]
-    fn hiding_a_tag_drops_its_lines_from_every_column() {
-        use crate::model::{TagBuckets, TagSet};
+    fn hiding_a_role_drops_its_lines_from_every_column() {
         let mut app = facet_app();
-        let rust = LanguageType::Rust;
-        let markdown = LanguageType::Markdown;
-        let mut rust_buckets = TagBuckets::of(TagSet::EMPTY, lines(10, 2, 1));
-        rust_buckets.add(TagSet::TEST, lines(20, 4, 3));
-        let tagged = CodeData {
-            langs: [
-                (rust, rust_buckets),
-                (markdown, TagBuckets::of(TagSet::TEST, lines(0, 7, 0))),
-            ]
-            .into(),
-            primary_lang: Some(rust),
-        };
+        let data = CodeData::sample(&[
+            ("a.rs", 10, 2, 1),
+            ("tests/a.rs", 20, 4, 3),
+            ("tests/a.md", 0, 7, 0),
+        ]);
         app.on_layer(LayerResult::Code {
-            files: HashMap::from([(PathBuf::from("src/a.rs"), tagged)]),
+            files: HashMap::from([(PathBuf::from("src/a.rs"), data)]),
             inaccurate: false,
         });
         assert_eq!(value_of(&app, SubKey::Lines, "a.rs"), 47);
@@ -3314,8 +3275,11 @@ mod tests {
         let id = loaded.tree.index[Path::new("src/a.rs")];
         let langs = loaded.code_at(id).unwrap().counted_langs(loaded.hidden);
         assert_eq!(
-            langs.into_iter().collect::<Vec<_>>(),
-            vec![(rust, lines(10, 2, 1))],
+            langs
+                .iter()
+                .map(|&(lang, lines)| (lang.name(), lines))
+                .collect::<Vec<_>>(),
+            [("Rust", 13)],
             "Markdown held only test lines"
         );
     }

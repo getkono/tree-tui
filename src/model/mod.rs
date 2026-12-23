@@ -8,8 +8,8 @@ mod node;
 pub mod view;
 
 pub use build::{aggregate, aggregate_code, build_skeleton};
-pub use facet::{Facet, Hidden, TagBuckets, TagSet};
+pub use facet::{Facet, Hidden};
 pub use lens::{ColumnFormat, ColumnSpec, Lens, Rank, SubKey, Tint};
 pub use node::{
-    ChurnData, CodeData, CodeNum, Layer, NodeId, NodeKind, SortDir, StatusData, Tree, TreeNode,
+    ChurnData, CodeData, LINE_RULE, Layer, NodeId, NodeKind, SortDir, StatusData, Tree, TreeNode,
 };

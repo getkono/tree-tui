@@ -249,23 +249,13 @@ mod tests {
     use super::*;
     use crate::app::{App, Screen};
     use crate::collect::LayerResult;
-    use crate::model::{CodeData, CodeNum, Lens, build_skeleton};
+    use crate::model::{CodeData, Lens, build_skeleton};
     use crate::scan::ScanOutcome;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::time::Duration;
-    use tokei::LanguageType;
-
-    fn code_data(lang: LanguageType, code: usize) -> CodeData {
-        let num = CodeNum {
-            code,
-            comments: 0,
-            blanks: 0,
-        };
-        CodeData::untagged([(lang, num)], Some(lang))
-    }
 
     /// A loaded app for `/proj` with the code layer already computed.
     fn sample_app() -> App {
@@ -287,15 +277,15 @@ mod tests {
         let mut layer = HashMap::new();
         layer.insert(
             PathBuf::from("src/main.rs"),
-            code_data(LanguageType::Rust, 120),
+            CodeData::sample(&[("main.rs", 120, 0, 0)]),
         );
         layer.insert(
             PathBuf::from("src/app.rs"),
-            code_data(LanguageType::Rust, 60),
+            CodeData::sample(&[("app.rs", 60, 0, 0)]),
         );
         layer.insert(
             PathBuf::from("README.md"),
-            code_data(LanguageType::Markdown, 20),
+            CodeData::sample(&[("README.md", 0, 20, 0)]),
         );
         app.on_layer(LayerResult::Code {
             files: layer,
@@ -578,16 +568,10 @@ mod tests {
     fn facet_chips_compact_before_they_vanish() {
         let mut app = sample_app();
         app.head_hash = Some("9ee4e1e".into());
-        let rust = LanguageType::Rust;
-        let big = CodeNum {
-            code: 900_000,
-            comments: 90_000,
-            blanks: 10_000,
-        };
         app.on_layer(LayerResult::Code {
             files: HashMap::from([(
                 PathBuf::from("src/main.rs"),
-                CodeData::untagged([(rust, big)], Some(rust)),
+                CodeData::sample(&[("main.rs", 900_000, 90_000, 10_000)]),
             )]),
             inaccurate: false,
         });
@@ -723,19 +707,9 @@ mod tests {
 
         let mut app = sample_app();
         let mut layer = HashMap::new();
-        let rust = LanguageType::Rust;
-        let markdown = LanguageType::Markdown;
-        let lines = |code, blanks| CodeNum {
-            code,
-            comments: 0,
-            blanks,
-        };
         layer.insert(
             PathBuf::from("src/main.rs"),
-            CodeData::untagged(
-                [(rust, lines(100, 0)), (markdown, lines(0, 50))],
-                Some(rust),
-            ),
+            CodeData::sample(&[("a.rs", 100, 0, 0), ("a.md", 0, 0, 50)]),
         );
         app.on_layer(LayerResult::Code {
             files: layer,
@@ -778,19 +752,9 @@ mod tests {
         use crate::model::Facet;
 
         let mut app = sample_app();
-        let rust = LanguageType::Rust;
-        let markdown = LanguageType::Markdown;
-        let lines = |code, blanks| CodeNum {
-            code,
-            comments: 0,
-            blanks,
-        };
         let layer = HashMap::from([(
             PathBuf::from("src/main.rs"),
-            CodeData::untagged(
-                [(rust, lines(100, 0)), (markdown, lines(0, 100))],
-                Some(rust),
-            ),
+            CodeData::sample(&[("a.rs", 100, 0, 0), ("a.md", 0, 0, 100)]),
         )]);
         app.on_layer(LayerResult::Code {
             files: layer,
