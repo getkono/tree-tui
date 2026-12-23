@@ -1,13 +1,13 @@
 //! Strict command-line parsing: `tree [dir]` plus `--icons`, `--hide`,
-//! `-V/--version`, and `-h/--help`.
+//! `-e/--exclude`, `-V/--version`, and `-h/--help`.
 //!
 //! The grammar is intentionally tight — at most one positional directory
 //! (defaulting to `.`), no unknown flags, no extra positionals. Anything else is
 //! a [`CliError`] that `main` renders to stderr alongside [`usage`] with a
 //! non-zero exit code. Parsing is pure (no filesystem or environment access) so
 //! it is trivially unit-testable: `--icons` parses to an `Option`, and
-//! [`resolve_icons`] folds in the environment separately. The directory is
-//! validated by `main`.
+//! [`resolve_icons`] folds in the environment separately. The directory and the
+//! `--exclude` paths are validated by `run_cli`.
 
 use std::path::PathBuf;
 
@@ -39,6 +39,9 @@ pub enum Command {
         icons: Option<IconStyle>,
         /// The line facets hidden from the code lens at startup (`--hide`).
         hide: Hidden,
+        /// The paths excluded from the totals at startup (`--exclude`), as
+        /// given: relative to `dir`, not to the working directory.
+        exclude: Vec<PathBuf>,
     },
     /// Print the version / build report and exit.
     Version,
@@ -83,9 +86,9 @@ pub fn resolve_icons(flag: Option<IconStyle>, env: Option<&str>) -> IconStyle {
 /// Parse arguments (everything after `argv[0]`).
 ///
 /// `-V`/`-h` are terminal: they win as soon as they are seen, regardless of
-/// surrounding positionals. The one exception is the position right after
-/// `--icons`, which is read as that flag's value (so `tree --icons -h` reports a
-/// bad value rather than printing help). The directory is optional and defaults
+/// surrounding positionals. The one exception is the position right after a flag
+/// that takes a value, which is read as that value (so `tree --icons -h` reports
+/// a bad value rather than printing help). The directory is optional and defaults
 /// to `.`, so bare `tree` is equivalent to `tree .`.
 pub fn parse<I, S>(args: I) -> Result<Command, CliError>
 where
@@ -95,6 +98,7 @@ where
     let mut dir: Option<String> = None;
     let mut icons: Option<IconStyle> = None;
     let mut hide = Hidden::default();
+    let mut exclude = Vec::new();
     let mut args = args.into_iter().map(Into::into);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -114,6 +118,16 @@ where
                 hide_facets(&value, &mut hide)?;
             }
             s if s.starts_with("--hide=") => hide_facets(&s["--hide=".len()..], &mut hide)?,
+            // `-e docs`, `--exclude docs`, `--exclude=docs`; repeatable, one path
+            // each — a comma is an ordinary character in a file name.
+            "-e" | "--exclude" => {
+                let flag = if arg == "-e" { "-e" } else { "--exclude" };
+                let value = args.next().ok_or(CliError::MissingValue(flag))?;
+                exclude.push(PathBuf::from(value));
+            }
+            s if s.starts_with("--exclude=") => {
+                exclude.push(PathBuf::from(&s["--exclude=".len()..]));
+            }
             s if s.starts_with('-') && s != "-" => return Err(CliError::UnknownFlag(arg)),
             _ if dir.is_some() => return Err(CliError::ExtraArg(arg)),
             _ => dir = Some(arg),
@@ -123,6 +137,7 @@ where
         dir: PathBuf::from(dir.unwrap_or_else(|| ".".to_string())),
         icons,
         hide,
+        exclude,
     })
 }
 
@@ -167,6 +182,7 @@ pub fn usage() -> String {
            {BIN_NAME} [dir]           explore [dir] (default: .) through swappable lenses\n  \
            {BIN_NAME} --icons <tier>  glyph tier: unicode (default), nerd, or ascii\n  \
            {BIN_NAME} --hide <list>   hide line facets from the code lens ({hide}), comma-separated\n  \
+           {BIN_NAME} -e <path>       leave <path>, relative to [dir], out of the totals (also --exclude); repeatable\n  \
            {BIN_NAME} -V, --version   print version and build info\n  \
            {BIN_NAME} -h, --help      print this help\n\
          \n\
@@ -188,6 +204,48 @@ mod tests {
             dir: dir.into(),
             icons: None,
             hide: Hidden::default(),
+            exclude: Vec::new(),
+        }
+    }
+
+    /// `Command::Run` for `dir` with only `--exclude` paths.
+    fn run_excluding(dir: &str, paths: &[&str]) -> Command {
+        Command::Run {
+            dir: dir.into(),
+            icons: None,
+            hide: Hidden::default(),
+            exclude: paths.iter().map(PathBuf::from).collect(),
+        }
+    }
+
+    #[test]
+    fn exclude_takes_a_path_in_every_form_on_either_side_of_the_dir() {
+        for flag in [
+            &["-e", "docs/"][..],
+            &["--exclude", "docs/"],
+            &["--exclude=docs/"],
+        ] {
+            let expected = run_excluding("src", &["docs/"]);
+            assert_eq!(parse_args(&[flag, &["src"]].concat()).unwrap(), expected);
+            assert_eq!(parse_args(&[&["src"], flag].concat()).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn exclude_repeats_and_takes_one_path_per_use() {
+        assert_eq!(
+            parse_args(&["-e", "a", "--exclude=b,c", "--exclude", "-h"]).unwrap(),
+            run_excluding(".", &["a", "b,c", "-h"])
+        );
+    }
+
+    #[test]
+    fn exclude_rejects_a_missing_value() {
+        for flag in ["-e", "--exclude"] {
+            assert_eq!(
+                parse_args(&["src", flag]),
+                Err(CliError::MissingValue(flag))
+            );
         }
     }
 
@@ -205,6 +263,7 @@ mod tests {
             dir: "src".into(),
             icons: None,
             hide: hidden(&[Facet::Comment, Facet::Blank]),
+            exclude: Vec::new(),
         };
         assert_eq!(
             parse_args(&["--hide", "comment,blank", "src"]).unwrap(),
@@ -220,6 +279,7 @@ mod tests {
                 dir: "src".into(),
                 icons: None,
                 hide: hidden(&[Facet::Blank]),
+                exclude: Vec::new(),
             }
         );
     }
@@ -254,6 +314,7 @@ mod tests {
                     dir: ".".into(),
                     icons: Some(IconStyle::Ascii),
                     hide: Hidden::default(),
+                    exclude: Vec::new(),
                 }
             );
         }

@@ -255,6 +255,9 @@ pub struct App {
     pub head_hash: Option<String>,
     /// The facets hidden when the tree first loads (`--hide`).
     pub start_hidden: Hidden,
+    /// The nodes excluded when the tree first loads (`--exclude`), keyed like
+    /// [`Loaded::excluded`]. Read once: from then on the user's toggles govern.
+    pub start_excluded: HashSet<PathBuf>,
 }
 
 impl App {
@@ -275,6 +278,7 @@ impl App {
             repo: false,
             head_hash: None,
             start_hidden: Hidden::default(),
+            start_excluded: HashSet::new(),
         }
     }
 
@@ -333,6 +337,8 @@ impl App {
         self.head_hash = outcome.head;
         let mut loaded = Loaded::new(outcome.tree, outcome.duration);
         loaded.hidden = self.start_hidden;
+        loaded.excluded.clone_from(&self.start_excluded);
+        loaded.refresh_exclusion();
         loaded.apply_sort();
         // The default lens (code) reads a layer; kick off its computation.
         loaded.mark_computing(loaded.active_lens);
@@ -3381,6 +3387,58 @@ mod tests {
         });
         assert!(loaded(&app).hidden.contains(Facet::Blank));
         assert!(!loaded(&app).hidden.contains(Facet::Comment));
+    }
+
+    /// An app scanned over `files` with `excluded` given on the command line.
+    fn started_excluding(excluded: &[&str], files: &[(&str, u64)]) -> App {
+        let mut app = App::new(PathBuf::from("/proj"), "proj".into());
+        app.start_excluded = excluded.iter().map(PathBuf::from).collect();
+        // While loading, a rescan stands in for the first scan.
+        rescan(&mut app, files);
+        app
+    }
+
+    #[test]
+    fn start_exclusions_hold_across_rescans_until_toggled_off() {
+        let mut app = started_excluding(&["src"], &[("src/a.rs", 100), ("z.rs", 1)]);
+        assert!(is_excluded(&app, "src"));
+        assert!(is_excluded(&app, "a.rs"));
+        assert!(is_visible(&app, "src"), "dimmed, not removed");
+        assert_eq!(root_effective(&app, SubKey::Bytes), 1);
+
+        rescan(&mut app, &[("src/a.rs", 200), ("z.rs", 1)]);
+        assert_eq!(root_effective(&app, SubKey::Bytes), 1);
+
+        select(&mut app, "src");
+        app.update(Action::ToggleExclude);
+        assert_eq!(root_effective(&app, SubKey::Bytes), 201);
+        rescan(&mut app, &[("src/a.rs", 300), ("z.rs", 1)]);
+        assert!(!is_excluded(&app, "src"), "a rescan must not re-seed it");
+        assert_eq!(root_effective(&app, SubKey::Bytes), 301);
+    }
+
+    #[test]
+    fn a_start_exclusion_on_any_chain_segment_owns_the_row() {
+        let files = [("a/b/c/deep.rs", 1000), ("top.rs", 10)];
+        for segment in ["a", "a/b", "a/b/c"] {
+            let mut app = started_excluding(&[segment], &files);
+            assert!(is_excluded(&app, "a"), "{segment}: the row is dimmed");
+            assert_eq!(root_effective(&app, SubKey::Bytes), 10, "{segment}");
+
+            select(&mut app, "a");
+            app.update(Action::ToggleExclude);
+            assert!(!is_excluded(&app, "a"), "{segment}: x re-includes it");
+            assert_eq!(root_effective(&app, SubKey::Bytes), 1010, "{segment}");
+        }
+    }
+
+    #[test]
+    fn a_start_exclusion_applies_once_its_path_appears() {
+        let mut app = started_excluding(&["out"], &[("z.rs", 1)]);
+        assert_eq!(root_effective(&app, SubKey::Bytes), 1);
+        rescan(&mut app, &[("out/a.o", 50), ("z.rs", 1)]);
+        assert!(is_excluded(&app, "out"));
+        assert_eq!(root_effective(&app, SubKey::Bytes), 1);
     }
 
     /// Every facet answers to its key.

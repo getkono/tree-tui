@@ -57,10 +57,15 @@ pub async fn run_cli() -> ExitCode {
             println!("{}", cli::usage());
             ExitCode::SUCCESS
         }
-        Ok(Command::Run { dir, icons, hide }) => {
+        Ok(Command::Run {
+            dir,
+            icons,
+            hide,
+            exclude,
+        }) => {
             let _log_guard = logging::init();
             let icons = cli::resolve_icons(icons, std::env::var(cli::ICONS_ENV).ok().as_deref());
-            match run(dir, icons, hide).await {
+            match run(dir, icons, hide, &exclude).await {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     // Concise, chained message for expected errors; the
@@ -78,16 +83,26 @@ pub async fn run_cli() -> ExitCode {
     }
 }
 
-/// Validate the target directory, then run the TUI, restoring the terminal on
-/// every exit path.
-async fn run(dir: PathBuf, icons: IconStyle, hide: Hidden) -> color_eyre::Result<()> {
+/// Validate the target directory and the `--exclude` paths, then run the TUI,
+/// restoring the terminal on every exit path.
+async fn run(
+    dir: PathBuf,
+    icons: IconStyle,
+    hide: Hidden,
+    exclude: &[PathBuf],
+) -> color_eyre::Result<()> {
     let root = validate_dir(&dir)?;
+    let excluded = exclude
+        .iter()
+        .map(|path| validate_exclude(&root, path))
+        .collect::<Result<_, _>>()?;
     let label = root_label(&dir, &root);
     tracing::info!(target = %root.display(), "tree starting");
 
     ui::theme::set_icon_style(icons);
     let mut app = App::new(root, label);
     app.start_hidden = hide;
+    app.start_excluded = excluded;
     // Images in the preview / reader use the Kitty graphics protocol where the
     // terminal speaks it and truecolor half-blocks everywhere else. Detection is
     // env-only — no stdin probe — so it never collides with crossterm's event
@@ -109,6 +124,35 @@ fn validate_dir(dir: &Path) -> color_eyre::Result<PathBuf> {
     Ok(std::fs::canonicalize(dir)?)
 }
 
+/// Resolve an `--exclude` path against the canonical `root`, returning it in the
+/// form tree nodes are keyed by: relative to `root`, in on-disk spelling.
+///
+/// The root itself is refused along with paths outside it: it has no row, so
+/// nothing could bring it back.
+fn validate_exclude(root: &Path, path: &Path) -> Result<PathBuf, AppError> {
+    let unreadable = |source| AppError::ExcludeUnreadable {
+        path: path.to_path_buf(),
+        source,
+    };
+    let joined = root.join(path);
+    let resolved = match (joined.parent(), joined.file_name()) {
+        // The tree shows a symlink to a file as itself, so only what leads to
+        // one is resolved. It never shows one to a directory: that stands for
+        // its target.
+        (Some(parent), Some(name)) if joined.is_symlink() && !joined.is_dir() => {
+            parent.canonicalize().map_err(unreadable)?.join(name)
+        }
+        _ => joined.canonicalize().map_err(unreadable)?,
+    };
+    match resolved.strip_prefix(root) {
+        Ok(rel) if !rel.as_os_str().is_empty() => Ok(rel.to_path_buf()),
+        _ => Err(AppError::ExcludeOutside {
+            path: path.to_path_buf(),
+            root: root.to_path_buf(),
+        }),
+    }
+}
+
 /// A friendly label for the tree root: the user's argument as given, except for
 /// `.`/`./`, where the canonical directory name reads better.
 fn root_label(original: &Path, canonical: &Path) -> String {
@@ -120,5 +164,109 @@ fn root_label(original: &Path, canonical: &Path) -> String {
             .unwrap_or_else(|| shown.into_owned())
     } else {
         shown.into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A canonical temporary directory holding `root/docs/guide.md` and a
+    /// sibling `outside/`, removed on drop.
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "tree-tui-exclude-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("root/docs")).expect("create the root");
+            std::fs::create_dir_all(dir.join("outside")).expect("create the sibling");
+            std::fs::write(dir.join("root/docs/guide.md"), "hi\n").expect("write a file");
+            Self(dir.canonicalize().expect("canonicalize the fixture"))
+        }
+
+        fn exclude(&self, path: impl AsRef<Path>) -> Result<PathBuf, AppError> {
+            validate_exclude(&self.0.join("root"), path.as_ref())
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn exclude_paths_resolve_to_tree_keys() {
+        let fixture = Fixture::new("keys");
+        for path in [
+            "docs",
+            "docs/",
+            "./docs",
+            "docs/../docs",
+            "../root/docs",
+            "docs/.",
+        ] {
+            assert_eq!(fixture.exclude(path).unwrap(), Path::new("docs"), "{path}");
+        }
+        assert_eq!(
+            fixture.exclude("docs/guide.md").unwrap(),
+            Path::new("docs/guide.md")
+        );
+        let absolute = fixture.0.join("root/docs");
+        assert_eq!(fixture.exclude(absolute).unwrap(), Path::new("docs"));
+    }
+
+    #[test]
+    fn exclude_rejects_a_missing_path() {
+        let fixture = Fixture::new("missing");
+        let err = fixture.exclude("nope").unwrap_err();
+        assert!(
+            matches!(&err, AppError::ExcludeUnreadable { source, .. }
+                if source.kind() == std::io::ErrorKind::NotFound),
+            "{err:?}"
+        );
+        assert_eq!(err.to_string(), "cannot exclude nope");
+    }
+
+    #[test]
+    fn exclude_rejects_the_root_and_anything_outside_it() {
+        let fixture = Fixture::new("outside");
+        for path in ["", ".", "docs/..", "..", "../outside", "/"] {
+            let err = fixture.exclude(path).unwrap_err();
+            assert!(
+                matches!(err, AppError::ExcludeOutside { .. }),
+                "{path:?} gave {err:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exclude_keeps_a_file_symlink_and_follows_a_directory_one() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = Fixture::new("links");
+        let root = fixture.0.join("root");
+        symlink("docs/guide.md", root.join("file")).expect("link a file");
+        symlink("gone", root.join("broken")).expect("link nothing");
+        symlink("docs", root.join("dir")).expect("link a directory");
+        symlink("../outside", root.join("away")).expect("link outside");
+
+        assert_eq!(fixture.exclude("file").unwrap(), Path::new("file"));
+        assert_eq!(fixture.exclude("broken").unwrap(), Path::new("broken"));
+        assert_eq!(fixture.exclude("dir/").unwrap(), Path::new("docs"));
+        assert_eq!(
+            fixture.exclude("dir/guide.md").unwrap(),
+            Path::new("docs/guide.md")
+        );
+        assert!(matches!(
+            fixture.exclude("away"),
+            Err(AppError::ExcludeOutside { .. })
+        ));
     }
 }

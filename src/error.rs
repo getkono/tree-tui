@@ -12,4 +12,13 @@ pub enum AppError {
     /// The target path exists but is not a directory.
     #[error("not a directory: {0}")]
     NotADirectory(PathBuf),
+    /// An `--exclude` path does not exist under the target, or cannot be read.
+    #[error("cannot exclude {path}")]
+    ExcludeUnreadable {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// An `--exclude` path exists but is not below the target directory.
+    #[error("cannot exclude {path}: not inside {root}")]
+    ExcludeOutside { path: PathBuf, root: PathBuf },
 }
