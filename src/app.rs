@@ -1037,6 +1037,9 @@ impl Loaded {
         if self.is_excluded(id) {
             return self.value(key, id);
         }
+        // A chain's segments all hold the same value, and its tail is the one
+        // `is_excluded` just answered for: only boundaries below it still count.
+        let id = self.chain_tail(id);
         let mut total = self.value(key, id) as i128;
         for &boundary in &self.exclude_boundaries {
             if self.is_ancestor(id, boundary) {
@@ -1055,11 +1058,14 @@ impl Loaded {
     /// boundary on the path from `id` up to the root is an exclusion (with no
     /// boundary at all, the default is included). Drives the dimmed/struck-
     /// through styling of the subtree.
+    ///
+    /// A chained row (`a/b/c`) answers for its tail, which holds everything the
+    /// row counts: a marker on any segment decides the whole row.
     pub fn is_excluded(&self, id: NodeId) -> bool {
         if self.exclude_boundaries.is_empty() && self.include_boundaries.is_empty() {
             return false;
         }
-        let mut cur = Some(id);
+        let mut cur = Some(self.chain_tail(id));
         while let Some(node) = cur {
             if self.exclude_boundaries.contains(&node) {
                 return true;
@@ -1070,6 +1076,32 @@ impl Loaded {
             cur = self.tree.nodes[node].parent;
         }
         false
+    }
+
+    /// The last segment of the chained row `id` belongs to, or `id` itself when
+    /// it is not chained. The root never is: it has no row, so it must not
+    /// answer for a sole top-level directory.
+    fn chain_tail(&self, id: NodeId) -> NodeId {
+        if id == self.tree.root {
+            id
+        } else {
+            model::view::segment_tail(&self.tree, id)
+        }
+    }
+
+    /// Drop the explicit markers on every segment of the row headed by `id`, so
+    /// none of them is left behind to override the row's next state.
+    fn clear_markers(&mut self, id: NodeId) {
+        let mut segment = self.chain_tail(id);
+        loop {
+            let node = &self.tree.nodes[segment];
+            self.excluded.remove(&node.rel_path);
+            self.included.remove(&node.rel_path);
+            match node.parent {
+                Some(parent) if segment != id => segment = parent,
+                _ => break,
+            }
+        }
     }
 
     /// Whether `ancestor` is a strict ancestor of `descendant`.
@@ -1392,8 +1424,7 @@ impl Loaded {
                     let want_excluded = !self.is_excluded(id);
                     let parent = self.tree.nodes[id].parent;
                     let inherited_excluded = parent.is_some_and(|p| self.is_excluded(p));
-                    self.excluded.remove(&path);
-                    self.included.remove(&path);
+                    self.clear_markers(id);
                     if want_excluded != inherited_excluded {
                         if want_excluded {
                             self.excluded.insert(path);
@@ -1975,6 +2006,77 @@ mod tests {
         assert_eq!(root_effective(&app, SubKey::Bytes), 200);
         assert_eq!(root_effective(&app, SubKey::Files), 1);
         assert!(is_excluded(&app, "main.rs"));
+    }
+
+    /// Re-walk `app` onto a tree of `files` (their directories are implied).
+    fn rescan(app: &mut App, files: &[(&str, u64)]) {
+        let files: Vec<_> = files.iter().map(|&(p, n)| (PathBuf::from(p), n)).collect();
+        app.on_rescan(ScanOutcome {
+            tree: build_skeleton(&files, &[], "proj".into()),
+            duration: Duration::ZERO,
+            repo: false,
+            head: None,
+        });
+    }
+
+    /// Exclude `b` while `a` still branches, then drop `a`'s own file so the two
+    /// fold into one `a/b` row with the marker on its inner segment.
+    fn chained_onto_a_marker() -> App {
+        let mut app = sample_app();
+        rescan(&mut app, &[("a/b/x.rs", 100), ("a/y.rs", 10), ("z.rs", 1)]);
+        select(&mut app, "a");
+        app.update(Action::Expand);
+        select(&mut app, "b");
+        app.update(Action::ToggleExclude);
+        assert_eq!(root_effective(&app, SubKey::Bytes), 11);
+        assert!(!is_excluded(&app, "a"), "a still counts its own file");
+        rescan(&mut app, &[("a/b/x.rs", 100), ("z.rs", 1)]);
+        app
+    }
+
+    #[test]
+    fn a_marker_inside_a_chain_excludes_the_row_and_toggles_off() {
+        let mut app = chained_onto_a_marker();
+        assert_eq!(root_effective(&app, SubKey::Bytes), 1);
+        assert!(is_excluded(&app, "a"), "the row is headed by `a`");
+
+        select(&mut app, "a");
+        app.update(Action::ToggleExclude);
+        assert!(!is_excluded(&app, "a"));
+        assert!(!is_excluded(&app, "x.rs"));
+        assert_eq!(root_effective(&app, SubKey::Bytes), 101);
+
+        app.update(Action::ToggleExclude);
+        assert!(is_excluded(&app, "a"));
+        assert_eq!(root_effective(&app, SubKey::Bytes), 1);
+    }
+
+    #[test]
+    fn an_exception_inside_a_chain_counts_once() {
+        let mut app = sample_app();
+        rescan(&mut app, &[("a/b/x.rs", 100), ("a/y.rs", 10), ("z.rs", 1)]);
+        select(&mut app, "a");
+        app.update(Action::ToggleExclude);
+        app.update(Action::Expand);
+        select(&mut app, "b");
+        app.update(Action::ToggleExclude); // re-include b under a
+        rescan(&mut app, &[("a/b/x.rs", 100), ("z.rs", 1)]);
+
+        assert!(!is_excluded(&app, "a"));
+        let a = loaded(&app).tree.index[Path::new("a")];
+        assert_eq!(loaded(&app).effective_value(SubKey::Bytes, a), 100);
+        assert_eq!(root_effective(&app, SubKey::Bytes), 101);
+    }
+
+    #[test]
+    fn the_root_does_not_answer_for_a_sole_top_level_directory() {
+        let mut app = sample_app();
+        rescan(&mut app, &[("a/x.rs", 100)]);
+        select(&mut app, "a");
+        app.update(Action::ToggleExclude);
+        assert!(is_excluded(&app, "a"));
+        assert!(!is_excluded(&app, "proj"));
+        assert_eq!(root_effective(&app, SubKey::Bytes), 0);
     }
 
     #[test]
