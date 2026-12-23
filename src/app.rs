@@ -982,6 +982,8 @@ impl Loaded {
             SubKey::Lines => self.hidden.counted(code()) as u128,
             SubKey::Code => code().code as u128,
             SubKey::Comments => code().comments as u128,
+            SubKey::Docs => code().docs as u128,
+            SubKey::Docstrings => code().docstrings as u128,
             SubKey::Blanks => code().blanks as u128,
             SubKey::Added => self.churn_at(id).map_or(0, |c| c.added) as u128,
             SubKey::Deleted => self.churn_at(id).map_or(0, |c| c.deleted) as u128,
@@ -3159,6 +3161,48 @@ mod tests {
         app.handle_key(char_key('c'));
         app.handle_key(char_key('b'));
         assert_eq!(root_effective(&app, SubKey::Lines), 95);
+    }
+
+    /// Documentation is a part of the comments, never added to the lines again.
+    #[test]
+    fn docs_and_docstrings_are_parts_of_the_comments() {
+        let mut app = facet_app();
+        let count = |path: &str, text: &str| {
+            let file = hangshu::Counter::new().count(path.as_ref(), text.as_bytes());
+            CodeData {
+                tally: file.unwrap().tally().clone(),
+                primary_lang: None,
+            }
+        };
+        app.on_layer(LayerResult::Code {
+            files: HashMap::from([
+                (
+                    PathBuf::from("src/a.rs"),
+                    count("a.rs", "/// Doc.\n// Note.\nfn a() {}\n"),
+                ),
+                (
+                    PathBuf::from("src/b.rs"),
+                    count("b.py", "def b():\n    \"\"\"Doc.\"\"\"\n    # Note.\n"),
+                ),
+            ]),
+            inaccurate: false,
+        });
+        assert_eq!(root_effective(&app, SubKey::Lines), 6);
+        assert_eq!(root_effective(&app, SubKey::Comments), 4);
+        assert_eq!(root_effective(&app, SubKey::Docs), 2);
+        assert_eq!(root_effective(&app, SubKey::Docstrings), 1);
+        assert_eq!(value_of(&app, SubKey::Docstrings, "a.rs"), 0);
+
+        // `docs` is a sort key like any other column.
+        for _ in 0..3 {
+            app.handle_key(char_key('s'));
+        }
+        assert_eq!(loaded(&app).sort_key, SubKey::Docs);
+
+        // Hiding comments takes the docs out of `lines` along with them.
+        app.handle_key(char_key('c'));
+        assert_eq!(root_effective(&app, SubKey::Lines), 2);
+        assert_eq!(root_effective(&app, SubKey::Docs), 2);
     }
 
     /// The layer caches every facet's lines: a toggle never asks for a

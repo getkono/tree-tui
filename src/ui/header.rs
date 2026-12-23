@@ -72,20 +72,30 @@ pub fn render(
 
     // The second line summarizes the active lens's grand totals (for the default
     // code lens, the LOC summary). Prefix the repo's HEAD short hash to its left.
-    let mut recap = lens_recap(loaded);
-    if let Some(hash) = head_hash {
-        recap.spans.insert(0, Span::raw(RECAP_GAP));
-        recap.spans.insert(
-            0,
-            Span::styled(hash.to_string(), Style::default().fg(theme::MUTED)),
-        );
-    }
+    let recap_with = |docs: bool| {
+        let mut recap = lens_recap(loaded, docs);
+        if let Some(hash) = head_hash {
+            recap.spans.insert(0, Span::raw(RECAP_GAP));
+            recap.spans.insert(
+                0,
+                Span::styled(hash.to_string(), Style::default().fg(theme::MUTED)),
+            );
+        }
+        recap
+    };
 
     let block = Block::bordered()
         .title(" tree ")
         .border_style(Style::default().fg(theme::MUTED))
         .padding(Padding::horizontal(1));
     let inner = block.inner(area);
+    // What the comments hold is a detail: it gives way to the facet chips
+    // and their labels.
+    let chips = chips_width(&chip_texts(|_| true)) + CHIP_GAP;
+    let mut recap = recap_with(true);
+    if recap.width() as u16 + chips > inner.width {
+        recap = recap_with(false);
+    }
     let recap_width = recap.width() as u16;
     // Where each recap field ends: the start of every gap between fields.
     let mut field_ends = Vec::new();
@@ -235,8 +245,22 @@ fn render_facet_chips(
     rects
 }
 
-/// The second header line: a recap of the active lens's grand totals.
-fn lens_recap(loaded: &Loaded) -> Line<'static> {
+/// How many of the comments are documentation, and how many of those are
+/// docstrings: ` (120 docs, 30 docstrings)`, leaving out what there is none of.
+fn docs_note(docs: u128, docstrings: u128) -> String {
+    let count = |value: u128| theme::group_thousands(value as usize);
+    match (docs, docstrings) {
+        (0, _) => String::new(),
+        (docs, 0) => format!(" ({} docs)", count(docs)),
+        (docs, docstrings) => {
+            format!(" ({} docs, {} docstrings)", count(docs), count(docstrings))
+        }
+    }
+}
+
+/// The second header line: a recap of the active lens's grand totals. `docs`
+/// adds how many of the comments are documentation.
+fn lens_recap(loaded: &Loaded, docs: bool) -> Line<'static> {
     if loaded.active_computing() {
         return Line::from(Span::styled(
             format!("computing {}…", loaded.active_lens.label()),
@@ -290,6 +314,17 @@ fn lens_recap(loaded: &Loaded) -> Line<'static> {
                 Facet::Comment,
             ),
             kind(label(" comments"), Facet::Comment),
+            kind(
+                Span::styled(
+                    if docs {
+                        docs_note(value(SubKey::Docs), value(SubKey::Docstrings))
+                    } else {
+                        String::new()
+                    },
+                    Style::default().fg(theme::MUTED),
+                ),
+                Facet::Comment,
+            ),
             Span::raw(gap),
             kind(tinted(value(SubKey::Blanks), theme::BLANKS), Facet::Blank),
             kind(label(" blanks"), Facet::Blank),
@@ -325,5 +360,17 @@ fn lens_recap(loaded: &Loaded) -> Line<'static> {
             tinted(value(SubKey::StatusDeleted), theme::DEL),
             label(" deleted"),
         ]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_docs_note_leaves_out_what_there_is_none_of() {
+        assert_eq!(docs_note(0, 0), "");
+        assert_eq!(docs_note(1_200, 0), " (1,200 docs)");
+        assert_eq!(docs_note(1_200, 30), " (1,200 docs, 30 docstrings)");
     }
 }

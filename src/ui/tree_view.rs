@@ -32,7 +32,7 @@ const NAME_MAX: usize = 44;
 
 /// The resolved set of columns for the current width and lens.
 struct Columns {
-    /// Optional numeric columns shown (a width-trimmed prefix of the lens's set).
+    /// Optional numeric columns shown (the lens's own, in order, trimmed to the width).
     cols: Vec<ColumnSpec>,
     /// The always-present primary column (rightmost, bold).
     primary: ColumnSpec,
@@ -46,6 +46,18 @@ impl Columns {
         let legend_on = matches!(lens, Lens::Code);
         let primary = lens.primary();
         let mut cols: Vec<ColumnSpec> = lens.columns().to_vec();
+
+        // A detail column is for room to spare: it goes before a name or the
+        // legend is cut, and before any other column.
+        let legend = if legend_on && desired_legend > 0 {
+            desired_legend.clamp(LANG_MIN, LANG_MAX)
+        } else {
+            0
+        };
+        let wanted = name_needed.max(NAME_FLOOR) + legend;
+        if column_run(cols.len(), legend_on) + wanted > inner {
+            cols.retain(|col| col.rank != Rank::Detail);
+        }
 
         // Drop optional columns (rightmost first) until a minimal name fits
         // alongside the primary + remaining columns.
@@ -416,6 +428,12 @@ fn language_legend(langs: &[(Language, usize)], total: usize, width: usize) -> V
 mod tests {
     use super::*;
 
+    /// How many columns the code lens has besides its details.
+    fn without_details() -> usize {
+        let cols = Lens::Code.columns().iter();
+        cols.filter(|col| col.rank != Rank::Detail).count()
+    }
+
     /// Language names and their lines, largest first.
     type Langs = [(&'static str, usize)];
 
@@ -506,8 +524,8 @@ mod tests {
     /// lost more than it gained.
     #[test]
     fn extra_columns_yield_to_the_legend_but_core_columns_do_not() {
-        let full = Columns::choose(110, 11, 30, Lens::Code);
-        assert_eq!(full.cols.len(), Lens::Code.columns().len());
+        let full = Columns::choose(110, 20, 30, Lens::Code);
+        assert_eq!(full.cols.len(), without_details());
         assert!(full.lang_width >= LANG_MIN);
 
         // A long name leaves the legend under its floor, so extras yield — but
@@ -532,6 +550,38 @@ mod tests {
         assert!(floor.lang_width >= LANG_MIN);
     }
 
+    /// `docs` shows only where nothing is cut for it: one cell short, it goes
+    /// and every other column stays.
+    #[test]
+    fn a_detail_column_goes_before_anything_else_is_cut() {
+        let headers = |inner| {
+            Columns::choose(inner, 20, 30, Lens::Code)
+                .cols
+                .iter()
+                .map(|c| c.header)
+                .collect::<Vec<_>>()
+        };
+        let fits = column_run(Lens::Code.columns().len(), true) + 20 + 30;
+        assert_eq!(
+            headers(fits),
+            [
+                "code", "comments", "blanks", "docs", "files", "size", "share"
+            ]
+        );
+        assert_eq!(
+            headers(fits - 1),
+            ["code", "comments", "blanks", "files", "size", "share"]
+        );
+
+        // However long the name is.
+        let long = column_run(Lens::Code.columns().len(), true) + 60 + LANG_MIN;
+        let docs = |inner| {
+            let cols = Columns::choose(inner, 60, LANG_MIN, Lens::Code).cols;
+            cols.iter().any(|c| c.rank == Rank::Detail)
+        };
+        assert!(docs(long) && !docs(long - 1));
+    }
+
     /// Yielding is a trade, so it only happens when it can be won: on a pane
     /// too narrow for the legend even with every extra gone, the columns stay
     /// rather than being spent for a legend that still cannot be shown.
@@ -540,7 +590,7 @@ mod tests {
         let columns = Columns::choose(92, 44, 30, Lens::Code);
         assert_eq!(
             columns.cols.len(),
-            Lens::Code.columns().len(),
+            without_details(),
             "columns were spent for nothing"
         );
         assert_eq!(columns.lang_width, 0, "the legend could not fit anyway");
