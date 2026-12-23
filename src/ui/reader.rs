@@ -483,7 +483,9 @@ impl Reader {
                     .map(|&line| {
                         let line = line as u32;
                         Decoration::new(
-                            Range::new(LineCol::new(line, 0), LineCol::new(line + 1, 0)),
+                            // The editor paints through the range's end line, so end on
+                            // the match itself rather than at the start of the next line.
+                            Range::new(LineCol::new(line, 0), LineCol::new(line, u32::MAX)),
                             DecorationKind::LineBackground,
                             Some(ThemeRole::SearchMatch),
                         )
@@ -763,6 +765,28 @@ mod tests {
         }
         reader.handle_key(key(KeyCode::Enter));
         assert!(reader.search.as_ref().unwrap().matches.is_empty());
+    }
+
+    #[test]
+    fn a_search_match_paints_its_line_and_no_other() {
+        let mut reader = reader_with(10);
+        rendered(&mut reader);
+        reader.handle_key(key(KeyCode::Char('/')));
+        for c in "line 3".chars() {
+            reader.handle_key(key(KeyCode::Char(c)));
+        }
+        reader.handle_key(key(KeyCode::Enter));
+        let buf = rendered(&mut reader);
+        let highlight = theme::editor_theme()
+            .role(ThemeRole::SearchMatch)
+            .to_ratatui();
+        // Skip the title and footer rows; probe the line's own text.
+        let painted: Vec<String> = (1..buf.area.height - 1)
+            .filter(|&y| buf[(8, y)].bg == highlight)
+            .map(|y| row_text(&buf, y))
+            .collect();
+        assert_eq!(painted.len(), 1, "painted rows: {painted:?}");
+        assert!(painted[0].contains("line 3 content"), "{painted:?}");
     }
 
     #[test]
