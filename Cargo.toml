@@ -39,7 +39,7 @@ futures = "0.3"
 # are tests, benchmarks, examples or generated. Read from a sibling checkout until
 # its first release, because cargo cannot fetch a SHA-256 git repository. This
 # must become a version before tree-tui can merge or publish.
-hangshu = { path = "../hangshu/crates/hangshu" }
+hangshu = "0.1.0"
 # Filesystem walk that honors .gitignore/.ignore (the same crate hangshu uses);
 # the tree skeleton + per-file size come from this, independent of language.
 ignore = "0.4"
