@@ -25,6 +25,11 @@ pub enum SubKey {
     Lines,
     Code,
     Comments,
+    /// The part of `Comments` that is documentation.
+    Docs,
+    /// The part of `Docs` that is docstrings. The header names it; no lens lists
+    /// it as a column or a sort key.
+    Docstrings,
     Blanks,
     // universal
     Files,
@@ -74,9 +79,12 @@ pub enum ColumnFormat {
 /// `Extra` columns are the universals every lens carries (`files`, `size`,
 /// `share`) plus per-lens extras that are context rather than headline; they
 /// yield to the code lens's language legend before the legend yields to them.
+/// `Detail` columns split a `Core` one further, and show only where everything
+/// else already has the width it asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rank {
     Core,
+    Detail,
     Extra,
 }
 
@@ -130,6 +138,10 @@ const CODE_COLS: &[ColumnSpec] = &[
     core("code", SubKey::Code, Tint::Code),
     core("comments", SubKey::Comments, Tint::Comments),
     core("blanks", SubKey::Blanks, Tint::Blanks),
+    ColumnSpec {
+        rank: Rank::Detail,
+        ..core("docs", SubKey::Docs, Tint::Comments)
+    },
     FILES_COL,
     SIZE_COL,
     share(SubKey::Lines),
@@ -156,6 +168,7 @@ const CODE_KEYS: &[SubKey] = &[
     SubKey::Lines,
     SubKey::Code,
     SubKey::Comments,
+    SubKey::Docs,
     SubKey::Blanks,
     SubKey::Files,
     SubKey::Name,
@@ -265,6 +278,8 @@ impl SubKey {
             SubKey::Lines => "lines",
             SubKey::Code => "code",
             SubKey::Comments => "comments",
+            SubKey::Docs => "docs",
+            SubKey::Docstrings => "docstrings",
             SubKey::Blanks => "blanks",
             SubKey::Files => "files",
             SubKey::Name => "name",

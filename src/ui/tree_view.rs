@@ -7,22 +7,17 @@
 //! `N languages` count. While the active lens's layer is still computing, numeric
 //! cells show a `…` placeholder.
 
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
-
+use hangshu::Language;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Row, Table};
-use tokei::LanguageType;
 use unicode_width::UnicodeWidthStr;
 
 use super::theme;
 use crate::app::{Focus, Loaded, RowCache};
-use crate::model::{
-    CodeNum, ColumnFormat, ColumnSpec, Lens, NodeId, NodeKind, Rank, SubKey, TreeNode,
-};
+use crate::model::{ColumnFormat, ColumnSpec, Lens, NodeId, NodeKind, Rank, SubKey, TreeNode};
 
 /// Width of every numeric column (fits `comments`, `modified`, and grouped
 /// counts, `123.4 MB`, or `100.0%`).
@@ -37,7 +32,7 @@ const NAME_MAX: usize = 44;
 
 /// The resolved set of columns for the current width and lens.
 struct Columns {
-    /// Optional numeric columns shown (a width-trimmed prefix of the lens's set).
+    /// Optional numeric columns shown (the lens's own, in order, trimmed to the width).
     cols: Vec<ColumnSpec>,
     /// The always-present primary column (rightmost, bold).
     primary: ColumnSpec,
@@ -51,6 +46,18 @@ impl Columns {
         let legend_on = matches!(lens, Lens::Code);
         let primary = lens.primary();
         let mut cols: Vec<ColumnSpec> = lens.columns().to_vec();
+
+        // A detail column is for room to spare: it goes before a name or the
+        // legend is cut, and before any other column.
+        let legend = if legend_on && desired_legend > 0 {
+            desired_legend.clamp(LANG_MIN, LANG_MAX)
+        } else {
+            0
+        };
+        let wanted = name_needed.max(NAME_FLOOR) + legend;
+        if column_run(cols.len(), legend_on) + wanted > inner {
+            cols.retain(|col| col.rank != Rank::Detail);
+        }
 
         // Drop optional columns (rightmost first) until a minimal name fits
         // alongside the primary + remaining columns.
@@ -142,10 +149,10 @@ impl Columns {
 
         if self.lang_width > 0 {
             // The legend splits what `lines` counts, so it follows the facet
-            // filter: hidden tags and kinds are out of both.
+            // filter: hidden roles and kinds are out of both.
             let langs = loaded
                 .code_at(id)
-                .map_or_else(BTreeMap::new, |c| c.counted_langs(loaded.hidden));
+                .map_or_else(Vec::new, |c| c.counted_langs(loaded.hidden));
             let total = loaded.value(SubKey::Lines, id) as usize;
             cells.push(Cell::from(Line::from(language_legend(
                 &langs,
@@ -308,7 +315,7 @@ fn name_spans(
     node: &TreeNode,
     name: &str,
     indent: usize,
-    primary_lang: Option<LanguageType>,
+    primary_lang: Option<Language>,
 ) -> Vec<Span<'static>> {
     let mut spans = vec![Span::raw("  ".repeat(indent))];
     match node.kind {
@@ -337,26 +344,15 @@ fn name_spans(
     spans
 }
 
-/// Languages largest first, dropping any with no lines.
-fn sorted_langs(langs: &BTreeMap<LanguageType, CodeNum>) -> Vec<(LanguageType, usize)> {
-    let mut out: Vec<(LanguageType, usize)> = langs
-        .iter()
-        .map(|(lang, num)| (*lang, num.lines()))
-        .filter(|(_, lines)| *lines > 0)
-        .collect();
-    out.sort_by_key(|(_, lines)| Reverse(*lines));
-    out
-}
-
 /// Total display width of a sequence of spans.
 fn spans_width(spans: &[Span<'_>]) -> usize {
     spans.iter().map(|s| s.content.width()).sum()
 }
 
 /// `Lang (12.3%)` entries (plus an optional `Other` bucket) joined by `, `.
-fn legend_spans(shown: &[(LanguageType, usize)], other: usize, total: usize) -> Vec<Span<'static>> {
+fn legend_spans(shown: &[(Language, usize)], other: usize, total: usize) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
-    let entry = |label: String, color: Color, lines: usize, spans: &mut Vec<Span<'static>>| {
+    let entry = |label: &str, color: Color, lines: usize, spans: &mut Vec<Span<'static>>| {
         if !spans.is_empty() {
             spans.push(Span::styled(", ", Style::default().fg(theme::MUTED)));
         }
@@ -371,43 +367,37 @@ fn legend_spans(shown: &[(LanguageType, usize)], other: usize, total: usize) -> 
     };
     for (lang, lines) in shown {
         entry(
-            theme::language_label(*lang),
+            lang.name(),
             theme::language_color(*lang),
             *lines,
             &mut spans,
         );
     }
     if other > 0 {
-        entry("Other".to_string(), theme::MUTED, other, &mut spans);
+        entry("Other", theme::MUTED, other, &mut spans);
     }
     spans
 }
 
 /// Width the full (untruncated) legend would occupy.
-fn desired_legend_width(langs: &BTreeMap<LanguageType, CodeNum>, total: usize) -> usize {
-    let langs = sorted_langs(langs);
-    match langs.as_slice() {
+fn desired_legend_width(langs: &[(Language, usize)], total: usize) -> usize {
+    match langs {
         [] => 0,
-        [(lang, _)] => theme::language_label(*lang).width(),
-        _ => spans_width(&legend_spans(&langs, 0, total)),
+        [(lang, _)] => lang.name().width(),
+        _ => spans_width(&legend_spans(langs, 0, total)),
     }
 }
 
 /// The languages cell: the widest representation that fits in `width`.
-fn language_legend(
-    langs: &BTreeMap<LanguageType, CodeNum>,
-    total: usize,
-    width: usize,
-) -> Vec<Span<'static>> {
-    let langs = sorted_langs(langs);
-    match langs.as_slice() {
+fn language_legend(langs: &[(Language, usize)], total: usize, width: usize) -> Vec<Span<'static>> {
+    match langs {
         [] => Vec::new(),
         [(lang, _)] => vec![Span::styled(
-            theme::language_label(*lang),
+            lang.name(),
             Style::default().fg(theme::language_color(*lang)),
         )],
         _ => {
-            let full = legend_spans(&langs, 0, total);
+            let full = legend_spans(langs, 0, total);
             if spans_width(&full) <= width {
                 return full;
             }
@@ -437,28 +427,29 @@ fn language_legend(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokei::LanguageType as L;
 
-    fn langs(items: &[(L, usize)]) -> BTreeMap<L, CodeNum> {
+    /// How many columns the code lens has besides its details.
+    fn without_details() -> usize {
+        let cols = Lens::Code.columns().iter();
+        cols.filter(|col| col.rank != Rank::Detail).count()
+    }
+
+    /// Language names and their lines, largest first.
+    type Langs = [(&'static str, usize)];
+
+    fn langs(items: &Langs) -> Vec<(Language, usize)> {
+        let named = |name| Language::named(name).expect("a language");
         items
             .iter()
-            .map(|(lang, lines)| {
-                (
-                    *lang,
-                    CodeNum {
-                        code: *lines,
-                        ..Default::default()
-                    },
-                )
-            })
+            .map(|&(name, lines)| (named(name), lines))
             .collect()
     }
 
-    fn total(items: &[(L, usize)]) -> usize {
+    fn total(items: &Langs) -> usize {
         items.iter().map(|(_, n)| *n).sum()
     }
 
-    fn text(items: &[(L, usize)], width: usize) -> String {
+    fn text(items: &Langs, width: usize) -> String {
         language_legend(&langs(items), total(items), width)
             .iter()
             .map(|s| s.content.as_ref())
@@ -466,11 +457,11 @@ mod tests {
     }
 
     // Rust 75.0%, Python 17.4%, TOML 4.4%, Markdown 3.2% (total 1033).
-    const POLY: &[(L, usize)] = &[
-        (L::Rust, 775),
-        (L::Python, 180),
-        (L::Toml, 45),
-        (L::Markdown, 33),
+    const POLY: &Langs = &[
+        ("Rust", 775),
+        ("Python", 180),
+        ("TOML", 45),
+        ("Markdown", 33),
     ];
 
     #[test]
@@ -495,7 +486,7 @@ mod tests {
 
     #[test]
     fn legend_single_language_is_just_the_label() {
-        assert_eq!(text(&[(L::Rust, 500)], 40), "Rust");
+        assert_eq!(text(&[("Rust", 500)], 40), "Rust");
     }
 
     #[test]
@@ -533,8 +524,8 @@ mod tests {
     /// lost more than it gained.
     #[test]
     fn extra_columns_yield_to_the_legend_but_core_columns_do_not() {
-        let full = Columns::choose(110, 11, 30, Lens::Code);
-        assert_eq!(full.cols.len(), Lens::Code.columns().len());
+        let full = Columns::choose(110, 20, 30, Lens::Code);
+        assert_eq!(full.cols.len(), without_details());
         assert!(full.lang_width >= LANG_MIN);
 
         // A long name leaves the legend under its floor, so extras yield — but
@@ -559,6 +550,38 @@ mod tests {
         assert!(floor.lang_width >= LANG_MIN);
     }
 
+    /// `docs` shows only where nothing is cut for it: one cell short, it goes
+    /// and every other column stays.
+    #[test]
+    fn a_detail_column_goes_before_anything_else_is_cut() {
+        let headers = |inner| {
+            Columns::choose(inner, 20, 30, Lens::Code)
+                .cols
+                .iter()
+                .map(|c| c.header)
+                .collect::<Vec<_>>()
+        };
+        let fits = column_run(Lens::Code.columns().len(), true) + 20 + 30;
+        assert_eq!(
+            headers(fits),
+            [
+                "code", "comments", "blanks", "docs", "files", "size", "share"
+            ]
+        );
+        assert_eq!(
+            headers(fits - 1),
+            ["code", "comments", "blanks", "files", "size", "share"]
+        );
+
+        // However long the name is.
+        let long = column_run(Lens::Code.columns().len(), true) + 60 + LANG_MIN;
+        let docs = |inner| {
+            let cols = Columns::choose(inner, 60, LANG_MIN, Lens::Code).cols;
+            cols.iter().any(|c| c.rank == Rank::Detail)
+        };
+        assert!(docs(long) && !docs(long - 1));
+    }
+
     /// Yielding is a trade, so it only happens when it can be won: on a pane
     /// too narrow for the legend even with every extra gone, the columns stay
     /// rather than being spent for a legend that still cannot be shown.
@@ -567,7 +590,7 @@ mod tests {
         let columns = Columns::choose(92, 44, 30, Lens::Code);
         assert_eq!(
             columns.cols.len(),
-            Lens::Code.columns().len(),
+            without_details(),
             "columns were spent for nothing"
         );
         assert_eq!(columns.lang_width, 0, "the legend could not fit anyway");

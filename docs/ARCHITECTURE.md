@@ -95,14 +95,11 @@ Three things the dispatch owns are worth knowing about:
 
 - **Collectors** (`collect::{walk, code, git}`) — independent data sources keyed by relative path.
   The code collector counts exactly the walked files (the event loop hands it the tree's file
-  list), so a force-added ignored file is counted like any other. It uses tokei per file, for the
-  language and the code/comment split, and corrects two things tokei does differently from what the
-  lens means. **Blank** is decided per line, in any comment or string state: whitespace (Unicode,
-  plus zero-width characters) or a bare comment marker (`//`, `///`, `#`, a lone `*` in a C-family
-  language (both `/* */` and `//`)). **Embedded languages** (Markdown fences) are folded back into the file's totals, and
-  Rust doc comments are counted as the file's own comments rather than lifted into a Markdown
-  blob, which tokei mis-scans. Each file keeps `code + comments + blanks` equal to its physical
-  line count; a property test holds the per-file count to it.
+  list), so a force-added ignored file is counted like any other. hangshu does
+  the counting; `CodeData` reads the tallies with a bare comment marker as **blank**
+  (`model::LINE_RULE`). A notebook counts by its cells, and a file that could not be read marks the
+  result inaccurate. A wrong count or a missed test is a hangshu bug, to fix there rather than
+  correct here.
 - **Lens presentation** (`model::lens`) — each lens is a variant of the `Lens` enum, with its
   behavior localized to `match` arms (`columns`, `primary`, `sub_keys`, …).
 
@@ -128,123 +125,44 @@ checklist. (The genuine plug-in seam is the **collectors**, which are independen
 
 A **facet** (`model::facet::Facet`) is a kind of line the code lens can hide. There are two sorts:
 
-- **Tags** (test, generated, bench/example) mark *which lines*. The collector files each line under
-  the `TagSet` it carries, and `CodeData` keeps per language a `TagBuckets` (a sparse map from tag
-  set to `CodeNum`, at most eight entries, usually one). `aggregate_code` merges buckets up the
-  tree, so every directory holds its subtree's lines split by tags.
+- **Roles** (test, generated, bench/example) mark *which lines*. `CodeData` holds a
+  `hangshu::Tally`, which keeps every line's language and `Roles`. `aggregate_code` adds the tallies
+  up the tree, so every directory can leave out a role's lines.
 - **Kinds** (comment, blank) mark *which column* to leave out of `lines`. Their own columns keep
   showing them, struck through in the header.
 
 Hidden facets are view state (`Loaded::hidden`). They are set at startup by `--hide`, and toggled
 on the code lens by key or by clicking a header chip. A toggle only re-sorts and rebuilds the rows
 (bumping `rebuild_rev`). It **never invalidates or recomputes the code layer**, because the layer
-already caches every bucket.
+already holds every line.
 
 The chips shrink as the header narrows (`ui::header::fit_chips`): every chip labelled, then only
 the hidden ones labelled, then bare keys. While a facet is hidden its chip never disappears: when
 even the keys do not fit, they replace the recap's trailing fields, cut at a field boundary.
 
-`Loaded::value` is the single source of the numeric values. Every code column drops hidden tags,
+`Loaded::value` is the single source of the numeric values. Every code column drops hidden roles,
 and `lines` also drops hidden kinds. Share, sort, `z`, exclusion and the header totals all read
 through it. `CodeData::counted_langs` applies the same rule per language, for the legend and the
 header's language count.
 
+`docs` is the part of `comments` that is documentation, and docstrings are the part of `docs` that
+are string literals. They are never added to `lines` again. The header names both beside the
+comments, and drops them before it shrinks a chip.
+
 Adding a facet means adding a `Facet` variant, whose match arms the compiler then demands (label,
-key, bit, and a `TagSet` for a tag facet), plus a detector that files lines under its tag. Keys,
+key, bit, and the `Roles` it hides). hangshu decides which lines have a role. Keys,
 chips, help rows, the footer hint, and `--hide` values are all generated from `Facet::ALL`.
 
-### Detecting tags (`collect::tags`)
-
-`tags::Detector::tag` turns a file into a `Tagging`: tags on every line (`whole`), and tags on row
-ranges (`regions`). The code collector then counts each run of equally-tagged lines separately
-(`code::count_tagged`) and files that run under its tag set. Run boundaries are item boundaries, so
-tokei usually starts each run outside a comment or string. The exception is a block comment or
-string opened after an item, on that item's last line: there the seam can move lines between code
-and comments. Line and blank totals never change.
-
-**Test** code is found two ways:
-
-- **By path** (`tags::paths`), for whole files: test directories (`tests`, `test`, `__tests__`,
-  `spec`, `testdata`) and the runners' file-name patterns (`*_test.go`, `test_*.py`, `*.spec.ts`,
-  `*Test.java`, …). A test path skips parsing. For Rust and Zig only Cargo's `tests/` counts,
-  because a `pub mod test` or `mod spec` under `src/` is as likely shipped code, and those files
-  are read in-file instead.
-- Before parsing, a file must contain `test`, `quickcheck` or `bench` (the markers without `test` in them), and be
-  at most 1 MiB. Most source files fail the first check, and huge files are generated bindings.
-- **In the file**, for Rust and Zig, through tree-sitter via karet's parse host. These are the
-  languages that keep tests next to the code.
-  - In Rust, an outer attribute marks its item when it is a test-harness attribute (`#[test]`,
-    `#[…::test]`, `#[rstest]`, …), or a `cfg` whose predicate *requires* `test` (`tags::attr`).
-  - The attribute pairs with the first item after it, but only if nothing besides whitespace,
-    comments, and attributes lies between them. So an attribute on a field or a statement pairs
-    with nothing.
-  - The region also takes in attributes and comments attached directly above (no blank line
-    between, each starting its own line).
-  - `#![cfg(test)]` marks the enclosing item, or the whole file.
-  - A top-level `#[cfg(test)] mod name;` names files (`name.rs`, or anything under `name/` in the
-    declaring file's module directory). A second pass over the collected files tags those whole.
-  - In Zig, `test "…" { }` blocks are marked.
-
-**Generated** files are tagged whole (`tags::generated`). `.gitattributes` decides when it says
-anything, including an explicit *unset* (`-linguist-generated`), which overrides the other checks
-as it does on GitHub.
-Otherwise a lockfile name or a header marker marks the file.
-
-- **`.gitattributes`.** `linguist-generated`, or `=` any value but `false`, marks the file.
-  `-linguist-generated` or `=false` unmarks it. `!linguist-generated` leaves it unspecified, as in
-  git: it clears what earlier lines said, and the other checks decide. Each line's pattern is
-  compiled with `ignore`'s gitignore matcher. The deepest file with a matching line decides, and
-  within a file the last matching line decides.
-  Directory patterns (`vendor/`) mark no files, as in git; `vendor/**` does.
-- **Lockfile name.** `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `go.sum`,
-  and others. tokei counts only some of them; the rest never reach the lens.
-- **Header marker.** One of the first 10 lines is a comment line containing (case-insensitively)
-  `@generated`, `DO NOT EDIT`, `auto-generated`/`autogenerated`/`auto generated`,
-  `automatically generated`, or `this file is/was/has been generated`. In Go the window is
-  instead every line before `package`.
-  - A comment line starts with one of the language's comment markers, or with `*` in a language
-    with block comments. It also counts if it sits inside a block comment or doc string opened on
-    an earlier header line.
-  - In a language with no comment syntax (JSON), any line counts.
-  - Prose formats (tokei's literate languages, such as Markdown) are never read: their text talks
-    about generated code without being generated.
-
-**Benchmarks and examples** (`bench`) are tagged two ways:
-
-- whole files under a `benches`, `bench`, `benchmarks`, `examples` or `example` directory, in any
-  language (`tags::paths::is_bench_path`). Only directories above the first `src` count: below
-  it `example` is as often a package or module name (`src/main/java/com/example/…`), so such
-  files are not tagged;
-- Rust items carrying libtest's `#[bench]`, found by the same attribute pairing as test items.
-  Criterion and divan benchmarks live under `benches/`, so the path rule catches them.
-
-A file can carry several tags (a generated test file, a `#[test]` inside `benches/`). Each line is
-hidden once by any facet it carries, because the buckets are keyed by the whole tag set.
-
-Known gaps (generated detection):
-
-- Only `.gitattributes` inside the scan root is read. Scanning a subdirectory of a repository
-  misses the repository's root rules, and a nested repository inherits its parent's.
-- Attribute macros (`[attr]gen linguist-generated`), quoted patterns, and `core.ignorecase` are not
-  supported.
-- Output with no header and no attribute (GraphQL codegen's default, Django migrations) is not
-  detected.
-
-Known gaps (test detection):
-
-- `#[path]` modules, and `mod` declarations nested in inline modules.
-- Crate roots other than `lib.rs`/`main.rs`/`mod.rs` (`src/bin/x.rs`).
-- Doctests, which stay comments.
-- Tests generated by macros (`proptest! { #[test] … }` outside a `cfg(test)` module).
-- Test functions in files not named as tests (Python, Go).
-- A line shared by a test item and shipped code counts as test.
+A line can have several roles (a `#[test]` inside `benches/`). It is hidden once, by any facet that
+covers one of them.
 
 ## How to add a lens
 
 1. Add a variant to `Lens` in `model::lens` and to `Lens::ALL`.
 2. Fill the `match` arms the compiler now flags: `label`, `sub_keys`, `has_layer`, `is_available`,
    `columns`, `primary` (and `SubKey::label` for any new sub-keys). A lens's `columns` list runs
-   `Rank::Core` first (its own breakdown) then `Rank::Extra`; end it with `FILES_COL`, `SIZE_COL`,
+   `Rank::Core` first (its own breakdown), then `Rank::Detail` (a split of a core column, shown only
+   where nothing is cut for it), then `Rank::Extra`; end it with `FILES_COL`, `SIZE_COL`,
    and `share(<the lens's primary key>)` so every lens carries the universals. Columns drop from
    the right as the pane narrows, and `Extra` ones also yield to the code lens's language legend.
 3. If it needs new data: add fields to a per-node data struct (or a new one) in `model::node`, map

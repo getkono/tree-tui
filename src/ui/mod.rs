@@ -249,23 +249,13 @@ mod tests {
     use super::*;
     use crate::app::{App, Screen};
     use crate::collect::LayerResult;
-    use crate::model::{CodeData, CodeNum, Lens, build_skeleton};
+    use crate::model::{CodeData, Lens, build_skeleton};
     use crate::scan::ScanOutcome;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::time::Duration;
-    use tokei::LanguageType;
-
-    fn code_data(lang: LanguageType, code: usize) -> CodeData {
-        let num = CodeNum {
-            code,
-            comments: 0,
-            blanks: 0,
-        };
-        CodeData::untagged([(lang, num)], Some(lang))
-    }
 
     /// A loaded app for `/proj` with the code layer already computed.
     fn sample_app() -> App {
@@ -287,15 +277,15 @@ mod tests {
         let mut layer = HashMap::new();
         layer.insert(
             PathBuf::from("src/main.rs"),
-            code_data(LanguageType::Rust, 120),
+            CodeData::sample(&[("main.rs", 120, 0, 0)]),
         );
         layer.insert(
             PathBuf::from("src/app.rs"),
-            code_data(LanguageType::Rust, 60),
+            CodeData::sample(&[("app.rs", 60, 0, 0)]),
         );
         layer.insert(
             PathBuf::from("README.md"),
-            code_data(LanguageType::Markdown, 20),
+            CodeData::sample(&[("README.md", 0, 20, 0)]),
         );
         app.on_layer(LayerResult::Code {
             files: layer,
@@ -578,16 +568,10 @@ mod tests {
     fn facet_chips_compact_before_they_vanish() {
         let mut app = sample_app();
         app.head_hash = Some("9ee4e1e".into());
-        let rust = LanguageType::Rust;
-        let big = CodeNum {
-            code: 900_000,
-            comments: 90_000,
-            blanks: 10_000,
-        };
         app.on_layer(LayerResult::Code {
             files: HashMap::from([(
                 PathBuf::from("src/main.rs"),
-                CodeData::untagged([(rust, big)], Some(rust)),
+                CodeData::sample(&[("main.rs", 900_000, 90_000, 10_000)]),
             )]),
             inaccurate: false,
         });
@@ -723,19 +707,9 @@ mod tests {
 
         let mut app = sample_app();
         let mut layer = HashMap::new();
-        let rust = LanguageType::Rust;
-        let markdown = LanguageType::Markdown;
-        let lines = |code, blanks| CodeNum {
-            code,
-            comments: 0,
-            blanks,
-        };
         layer.insert(
             PathBuf::from("src/main.rs"),
-            CodeData::untagged(
-                [(rust, lines(100, 0)), (markdown, lines(0, 50))],
-                Some(rust),
-            ),
+            CodeData::sample(&[("a.rs", 100, 0, 0), ("a.md", 0, 0, 50)]),
         );
         app.on_layer(LayerResult::Code {
             files: layer,
@@ -771,6 +745,48 @@ mod tests {
         );
     }
 
+    /// The header says how many comments are documentation, and gives that up
+    /// before the facet chips.
+    #[test]
+    fn the_header_tells_docs_apart_where_there_is_room() {
+        let mut app = sample_app();
+        let text = "def f():\n    \"\"\"Doc.\"\"\"\n    # Note.\n";
+        let file = hangshu::Counter::new()
+            .count("a.py".as_ref(), text.as_bytes())
+            .unwrap();
+        let data = CodeData {
+            tally: file.tally().clone(),
+            primary_lang: Some(file.language),
+        };
+        app.on_layer(LayerResult::Code {
+            files: HashMap::from([(PathBuf::from("src/main.rs"), data)]),
+            inaccurate: false,
+        });
+        let mut draw = |width| {
+            let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+            terminal.draw(|frame| render(frame, &mut app)).unwrap();
+            let labelled = match &app.screen {
+                Screen::Loaded(loaded) => {
+                    assert_eq!(loaded.facet_chips.len(), 5);
+                    loaded.facet_chips.iter().all(|(rect, _)| rect.width > 1)
+                }
+                _ => unreachable!(),
+            };
+            (format!("{}", terminal.backend()), labelled)
+        };
+        let (wide, labelled) = draw(130);
+        assert!(
+            wide.contains("2 comments (1 docs, 1 docstrings)   0 blanks"),
+            "{wide}"
+        );
+        assert!(labelled);
+        // The labels never go while the note stays, at any width.
+        for width in 70..130 {
+            let (view, labelled) = draw(width);
+            assert!(labelled || view.contains("2 comments   0 blanks"), "{view}");
+        }
+    }
+
     /// A row's language legend splits what its `lines` counts, so hiding a
     /// kind re-splits it — on a warm row cache, not just the first frame.
     #[test]
@@ -778,19 +794,9 @@ mod tests {
         use crate::model::Facet;
 
         let mut app = sample_app();
-        let rust = LanguageType::Rust;
-        let markdown = LanguageType::Markdown;
-        let lines = |code, blanks| CodeNum {
-            code,
-            comments: 0,
-            blanks,
-        };
         let layer = HashMap::from([(
             PathBuf::from("src/main.rs"),
-            CodeData::untagged(
-                [(rust, lines(100, 0)), (markdown, lines(0, 100))],
-                Some(rust),
-            ),
+            CodeData::sample(&[("a.rs", 100, 0, 0), ("a.md", 0, 0, 100)]),
         )]);
         app.on_layer(LayerResult::Code {
             files: layer,

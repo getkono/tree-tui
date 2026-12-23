@@ -101,10 +101,10 @@ where
     vals.into_boxed_slice()
 }
 
-/// Like [`aggregate`], but for the code layer: merges the per-language,
-/// per-tag-set counts up the tree, so every directory can be read under any
-/// facet filter without recomputing. `primary_lang` stays per-file
-/// (directories are colored by kind, not language).
+/// Like [`aggregate`], but for the code layer: adds the tallies up the tree, so
+/// every directory can be read under any facet filter without recomputing.
+/// `primary_lang` stays per-file (directories are colored by kind, not
+/// language).
 pub fn aggregate_code(tree: &Tree, per_file: &HashMap<PathBuf, CodeData>) -> Box<[CodeData]> {
     let mut vals: Vec<CodeData> = vec![CodeData::default(); tree.nodes.len()];
     for (path, data) in per_file {
@@ -114,13 +114,9 @@ pub fn aggregate_code(tree: &Tree, per_file: &HashMap<PathBuf, CodeData>) -> Box
     }
     for id in depth_desc(&tree.nodes) {
         if let Some(parent) = tree.nodes[id].parent {
-            let child = std::mem::take(&mut vals[id].langs);
-            let merged = CodeData {
-                langs: child,
-                primary_lang: None,
-            };
-            vals[parent].merge(&merged);
-            vals[id].langs = merged.langs;
+            let tally = std::mem::take(&mut vals[id].tally);
+            vals[parent].tally += &tally;
+            vals[id].tally = tally;
         }
     }
     vals.into_boxed_slice()
@@ -180,8 +176,9 @@ fn insert_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::node::{ChurnData, CodeNum};
-    use tokei::LanguageType;
+    use crate::model::Hidden;
+    use crate::model::node::ChurnData;
+    use hangshu::Roles;
 
     fn rel(p: &str) -> PathBuf {
         PathBuf::from(p)
@@ -253,58 +250,45 @@ mod tests {
     }
 
     #[test]
-    fn aggregate_code_merges_languages() {
+    fn aggregate_code_adds_up_languages() {
         let tree = skeleton();
-        let mut per_file = HashMap::new();
-        let num = CodeNum {
-            code: 100,
-            comments: 10,
-            blanks: 5,
-        };
-        let main = CodeData::untagged([(LanguageType::Rust, num)], Some(LanguageType::Rust));
-        per_file.insert(rel("src/main.rs"), main);
+        let per_file = HashMap::from([
+            (
+                rel("src/main.rs"),
+                CodeData::sample(&[("a.rs", 100, 10, 5)]),
+            ),
+            (rel("src/lib.rs"), CodeData::sample(&[("a.rs", 20, 0, 0)])),
+            (rel("README.md"), CodeData::sample(&[("a.md", 0, 7, 1)])),
+        ]);
 
         let code = aggregate_code(&tree, &per_file);
+        let langs = |id: NodeId| {
+            let langs = code[id].counted_langs(Hidden::default());
+            langs
+                .into_iter()
+                .map(|(lang, lines)| (lang.name(), lines))
+                .collect::<Vec<_>>()
+        };
         let src_id = tree.index[&rel("src")];
-        assert_eq!(code[src_id].total().code, 100);
-        assert_eq!(
-            code[src_id]
-                .langs
-                .get(&LanguageType::Rust)
-                .unwrap()
-                .total()
-                .code,
-            100
-        );
-        assert_eq!(code[tree.root].total().lines(), 115);
+        assert_eq!(code[src_id].total().code, 120);
+        assert_eq!(langs(src_id), [("Rust", 135)]);
+        assert_eq!(langs(tree.root), [("Rust", 135), ("Markdown", 8)]);
         assert_eq!(
             code[src_id].primary_lang, None,
             "directories carry no language"
         );
     }
 
-    /// Tagged lines keep their tags all the way up, so a directory can drop
-    /// them under a filter without recomputing.
+    /// Lines keep their roles all the way up, so a directory can drop them
+    /// under a filter without recomputing.
     #[test]
-    fn aggregate_code_keeps_tag_buckets() {
-        use crate::model::{TagBuckets, TagSet};
+    fn aggregate_code_keeps_roles() {
         let tree = skeleton();
-        let lines = |code| CodeNum {
-            code,
-            comments: 0,
-            blanks: 0,
-        };
-        let mut buckets = TagBuckets::of(TagSet::EMPTY, lines(70));
-        buckets.add(TagSet::TEST, lines(30));
-        let main = CodeData {
-            langs: [(LanguageType::Rust, buckets)].into(),
-            primary_lang: Some(LanguageType::Rust),
-        };
-        let mut per_file = HashMap::new();
-        per_file.insert(rel("src/main.rs"), main);
+        let main = CodeData::sample(&[("a.rs", 70, 0, 0), ("tests/a.rs", 30, 0, 0)]);
+        let per_file = HashMap::from([(rel("src/main.rs"), main)]);
 
         let code = aggregate_code(&tree, &per_file);
         assert_eq!(code[tree.root].total().code, 100);
-        assert_eq!(code[tree.root].visible(TagSet::TEST).code, 70);
+        assert_eq!(code[tree.root].visible(Roles::TEST).code, 70);
     }
 }

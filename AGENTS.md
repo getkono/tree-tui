@@ -11,7 +11,9 @@ full design.
 - **tokio** — async runtime for the input/event loop and concurrent I/O.
 - **ignore** — `.gitignore`-aware filesystem walk (run in parallel); builds the tree skeleton
   + per-file size.
-- **tokei** — code line counting (the `code` lens collector).
+- **hangshu** — line counting (the `code` lens collector): languages, code/comment/blank, docs, and
+  which lines are tests, benchmarks, examples or generated. A wrong count is fixed there, not
+  corrected here.
 - **gix** — pure-Rust git; the `churn`/`status` lens collectors.
 - **karet** — the toolkit behind the preview pane and the full-screen reader
   (`src/ui/{preview,reader}.rs`). It ships pieces, not a finished file view:

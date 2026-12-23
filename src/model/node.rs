@@ -6,13 +6,12 @@
 //! tally. Everything more expensive (code lines, git churn, git status) is a
 //! [`Layer`] computed lazily and cached by the application, never on the node.
 
-use std::collections::BTreeMap;
 use std::ops::AddAssign;
 use std::path::PathBuf;
 
-use tokei::LanguageType;
+use hangshu::{Counts, Language, Roles, Rule, Tally};
 
-use super::facet::{Hidden, TagBuckets, TagSet};
+use super::facet::Hidden;
 
 /// Index into [`Tree::nodes`]. The arena is never reordered (only children
 /// lists are), so an id is a stable identity used to track selection.
@@ -112,96 +111,86 @@ impl<T> Layer<T> {
     }
 }
 
-/// Code line counts (the tokei lens), summed for directories.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CodeNum {
-    pub code: usize,
-    pub comments: usize,
-    pub blanks: usize,
-}
+/// How the code lens tells code, comments and blanks apart: hangshu's rule, with
+/// a bare comment marker (`//`, `#`, ` * `) blank.
+pub const LINE_RULE: Rule = Rule::DEFAULT.bare_markers_blank(true);
 
-impl CodeNum {
-    /// Total physical lines (code + comments + blanks).
-    pub fn lines(&self) -> usize {
-        self.code + self.comments + self.blanks
-    }
-}
-
-impl AddAssign for CodeNum {
-    fn add_assign(&mut self, rhs: Self) {
-        self.code += rhs.code;
-        self.comments += rhs.comments;
-        self.blanks += rhs.blanks;
-    }
-}
-
-/// A node's code layer entry: line counts per language, each split by the
-/// tags its lines carry, and (for files) the language that colors its glyph.
+/// A node's code layer entry: its lines by language, role and kind, and (for
+/// files) the language that colors its glyph.
 ///
-/// The totals are derived rather than stored: a node holds a few languages at
-/// most, and one source of truth is what keeps the `lines` column, the
-/// language legend and the header in agreement under every facet filter.
+/// The totals are derived rather than stored: one source of truth is what keeps
+/// the `lines` column, the language legend and the header in agreement under
+/// every facet filter.
 #[derive(Debug, Clone, Default)]
 pub struct CodeData {
-    /// Per-language, per-tag-set line counts (aggregated for dirs).
-    pub langs: BTreeMap<LanguageType, TagBuckets>,
+    /// Every line (aggregated for dirs).
+    pub tally: Tally,
     /// The language a file was detected as (files only).
-    pub primary_lang: Option<LanguageType>,
+    pub primary_lang: Option<Language>,
 }
 
 impl CodeData {
-    /// A file's entry from its per-language counts, none of them tagged.
-    pub fn untagged(
-        langs: impl IntoIterator<Item = (LanguageType, CodeNum)>,
-        primary_lang: Option<LanguageType>,
-    ) -> Self {
-        Self {
-            langs: langs
-                .into_iter()
-                .map(|(lang, num)| (lang, TagBuckets::of(TagSet::EMPTY, num)))
-                .collect(),
-            primary_lang,
+    /// Every line, whatever its roles.
+    pub fn total(&self) -> Counts {
+        self.tally.counts(LINE_RULE)
+    }
+
+    /// The lines with none of the `hidden` roles.
+    pub fn visible(&self, hidden: Roles) -> Counts {
+        if hidden.is_empty() {
+            return self.total();
         }
-    }
-
-    /// Every line, whatever its tags.
-    pub fn total(&self) -> CodeNum {
-        self.visible(TagSet::EMPTY)
-    }
-
-    /// The lines carrying none of the `hidden` tags.
-    pub fn visible(&self, hidden: TagSet) -> CodeNum {
-        self.langs
-            .values()
-            .fold(CodeNum::default(), |mut acc, buckets| {
-                acc += buckets.visible(hidden);
-                acc
-            })
+        let shown = self.tally.only(|_, roles| !roles.intersects(hidden));
+        shown.counts(LINE_RULE)
     }
 
     /// Per language, the lines that count toward `lines` under `hidden`: the
-    /// hidden tags dropped and the hidden kinds zeroed. Languages left with no
-    /// lines are omitted.
-    pub fn counted_langs(&self, hidden: Hidden) -> BTreeMap<LanguageType, CodeNum> {
-        self.langs
-            .iter()
-            .map(|(&lang, buckets)| (lang, hidden.counted(buckets.visible(hidden.tags()))))
-            .filter(|(_, num)| num.lines() > 0)
-            .collect()
+    /// hidden roles and kinds left out. Largest first, without the languages
+    /// that have no lines left.
+    pub fn counted_langs(&self, hidden: Hidden) -> Vec<(Language, usize)> {
+        let roles = hidden.roles();
+        let mut langs: Vec<(Language, usize)> = self
+            .tally
+            .languages()
+            .into_iter()
+            .map(|lang| {
+                let shown = self
+                    .tally
+                    .only(|of, has| of == lang && !has.intersects(roles));
+                (lang, hidden.counted(shown.counts(LINE_RULE)) as usize)
+            })
+            .filter(|&(_, lines)| lines > 0)
+            .collect();
+        langs.sort_by_key(|&(_, lines)| std::cmp::Reverse(lines));
+        langs
     }
 
-    /// Add `tags` to every line of this entry.
-    pub fn retag(&mut self, tags: TagSet) {
-        for buckets in self.langs.values_mut() {
-            buckets.retag(tags);
+    /// Counted from made-up files: each a path and its lines of code, comments
+    /// and blanks. The path decides the language and the roles, and the first
+    /// one the primary language.
+    #[cfg(test)]
+    pub fn sample(files: &[(&str, usize, usize, usize)]) -> Self {
+        let mut data = Self::default();
+        for &(path, code, comments, blanks) in files {
+            let comment = match path.rsplit('.').next() {
+                Some("rs") => "// c\n",
+                Some("md") => "text\n",
+                _ => "# c\n",
+            };
+            let text = "x;\n".repeat(code) + &comment.repeat(comments) + &"\n".repeat(blanks);
+            let file = hangshu::Counter::new()
+                .count(path.as_ref(), text.as_bytes())
+                .expect("a known language");
+            let counts = file.counts();
+            assert_eq!(
+                [counts.code, counts.comments, counts.blanks],
+                [code, comments, blanks].map(|lines| lines as u64),
+                "{path}"
+            );
+            data.tally += file.tally();
+            data.primary_lang.get_or_insert(file.language);
         }
-    }
-
-    /// Add `other`'s lines to this entry (the bottom-up fold).
-    pub fn merge(&mut self, other: &CodeData) {
-        for (&lang, buckets) in &other.langs {
-            self.langs.entry(lang).or_default().merge(buckets);
-        }
+        data
     }
 }
 
