@@ -6,7 +6,6 @@ description = "An interactive terminal UI for visualizing directories: code, siz
 authors = ["Justin Chung"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/getkono/tree-tui"
-homepage = "https://github.com/getkono/tree-tui"
 documentation = "https://docs.rs/tree-tui"
 readme = "README.md"
 keywords = ["tui", "ratatui", "cli", "directory", "filesystem"]
