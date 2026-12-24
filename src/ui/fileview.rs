@@ -26,19 +26,19 @@ use std::time::SystemTime;
 
 #[cfg(any(feature = "images", feature = "pdf"))]
 use karet_core::ThemeRole;
-use karet_core::{Decoration, FoldRegions};
+use karet_core::{Decoration, FoldRegions, Highlights, SemanticBlocks};
 use karet_editor::{Editor, EditorState, Fold};
-use karet_filetype::{FileKind, classify_with_guard};
-use karet_fileview::HexView;
+use karet_filetype::{FileKind, classify_with_guard, file_type_for_path};
+use karet_fileview::hex::HexView;
 use karet_fileview::image;
 use karet_fileview::image::GraphicsProtocol;
 #[cfg(feature = "images")]
 use karet_fileview::image::ImageWidget;
 use karet_fileview::viewer::Placeholder;
-use karet_syntax::{Highlights, LayeredHighlighter, SemanticBlocker, SemanticBlocks};
+use karet_syntax::{LayeredHighlighter, SemanticBlocker};
 use karet_text::TextBuffer;
 use karet_theme::Theme;
-use karet_treesitter::{LayeredParser, language_id_from_path, language_name_from_path};
+use karet_treesitter::{LayeredParser, language_id_from_path};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 #[cfg(any(feature = "images", feature = "pdf"))]
@@ -92,7 +92,7 @@ impl Stamp {
     }
 }
 
-/// The bytes shown per hex row (matches `karet_fileview::HexView`).
+/// The bytes shown per hex row (matches `karet_fileview::hex::HexView`).
 const HEX_ROW_WIDTH: usize = 16;
 
 /// The scale at which PDF pages are rasterized. Rendered larger than a typical
@@ -295,7 +295,12 @@ impl FileDoc {
 /// expensive tree-sitter pass when the file exceeds the line budget.
 fn prepare_text(path: &Path, bytes: &[u8], limits: &Limits) -> Content {
     let text = String::from_utf8_lossy(bytes).into_owned();
-    let language = language_name_from_path(path).unwrap_or("plaintext");
+    let file_type = file_type_for_path(path);
+    let language = if file_type.is_recognized() {
+        file_type.name()
+    } else {
+        "plaintext"
+    };
     let buffer = TextBuffer::from_text(&text);
     let (highlights, blocks, folds) = if buffer.line_count() <= limits.highlight_line_budget {
         analyze(path, &text)
@@ -377,7 +382,7 @@ impl FileViewState {
     /// The viewport's first visible row — the text line or hex row at the top.
     #[must_use]
     pub fn top(&self) -> u32 {
-        self.editor.scroll_line
+        self.editor.scroll_line()
     }
 
     /// Take `prev`'s viewport position — scroll offsets and PDF page — leaving
@@ -392,7 +397,7 @@ impl FileViewState {
     /// both describe the *old* bytes, and reusing them would paint the previous
     /// content over the new document.
     pub fn adopt_position(&mut self, prev: &Self) {
-        self.editor.scroll_line = prev.editor.scroll_line;
+        self.editor.scroll_to_line(prev.editor.scroll_line());
         self.hex_scroll = prev.hex_scroll;
         self.doc_page = prev.doc_page;
         // `page` is not carried: `render` recaptures it from the area every
@@ -402,13 +407,15 @@ impl FileViewState {
 
     /// Scroll down by `lines` (text lines, or hex rows). Clamped when rendered.
     pub fn scroll_down(&mut self, lines: u32) {
-        self.editor.scroll_line = self.editor.scroll_line.saturating_add(lines);
+        self.editor
+            .scroll_to_line(self.editor.scroll_line().saturating_add(lines));
         self.hex_scroll = self.hex_scroll.saturating_add(lines as usize);
     }
 
     /// Scroll up by `lines` (text lines, or hex rows).
     pub fn scroll_up(&mut self, lines: u32) {
-        self.editor.scroll_line = self.editor.scroll_line.saturating_sub(lines);
+        self.editor
+            .scroll_to_line(self.editor.scroll_line().saturating_sub(lines));
         self.hex_scroll = self.hex_scroll.saturating_sub(lines as usize);
     }
 
@@ -424,13 +431,13 @@ impl FileViewState {
 
     /// Jump to the top of the document.
     pub fn scroll_to_top(&mut self) {
-        self.editor.scroll_line = 0;
+        self.editor.scroll_to_line(0);
         self.hex_scroll = 0;
     }
 
     /// Put `line` at the top of the viewport. Clamped when rendered.
     pub fn scroll_to_line(&mut self, line: u32) {
-        self.editor.scroll_line = line;
+        self.editor.scroll_to_line(line);
         self.hex_scroll = line as usize;
     }
 
@@ -974,12 +981,27 @@ mod tests {
         state.scroll_down(3);
         assert_eq!(state.top(), 13);
         assert_eq!(state.hex_scroll, 13);
+        state.scroll_up(4);
+        assert_eq!(state.top(), 9);
+        assert_eq!(state.hex_scroll, 9);
         state.scroll_to_line(45);
         assert_eq!(state.top(), 45);
         assert_eq!(state.hex_scroll, 45);
         state.scroll_to_top();
         assert_eq!(state.top(), 0);
         assert_eq!(state.hex_scroll, 0);
+    }
+
+    #[test]
+    fn adopting_a_position_carries_the_scroll_to_a_fresh_state() {
+        let mut prev = FileViewState::new();
+        prev.scroll_to_line(45);
+        prev.doc_page = 2;
+        let mut next = FileViewState::new();
+        next.adopt_position(&prev);
+        assert_eq!(next.top(), 45);
+        assert_eq!(next.hex_scroll, 45);
+        assert_eq!(next.doc_page(), 2);
     }
 
     /// A minimal single-page PDF (an empty US-Letter page), inline so there is no
