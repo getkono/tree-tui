@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3](https://github.com/getkono/tree-tui/compare/v0.3.2...v0.3.3) - 2026-12-25
+
+### Added
+
+- *(cli)* exclude paths from the command line
+- *(code)* show documentation lines
+- *(code)* count lines with hangshu
+
+### Other
+
+- *(deps)* move the karet chain to 0.8.0 in lockstep ([#102](https://github.com/getkono/tree-tui/pull/102))
+- pin hangshu to crates.io
+- drop redundant homepage in Cargo.toml
+- describe the hangshu collector
+- drop rust-version ([#99](https://github.com/getkono/tree-tui/pull/99))
+
 ## [0.3.2](https://github.com/getkono/tree-tui/compare/v0.3.1...v0.3.2) - 2026-11-10
 
 ### Added
