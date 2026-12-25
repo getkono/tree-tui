@@ -35,8 +35,8 @@ jobs:
   #
   # Forward-looking, not a re-test of the v0.2.0 break: the target that actually
   # broke (x86_64-pc-windows-msvc) is no longer released, so it is not covered
-  # here either. These four legs must also be added to the branch's required
-  # status checks to actually block a merge.
+  # here either. The four `Build check` names are required status checks on
+  # master, so renaming one blocks every merge until branch protection is updated.
   #
   # `check` rather than `build --release`: build scripts still run, so the cc-rs /
   # C-grammar failure class that actually broke us is caught, without paying for a
@@ -44,15 +44,13 @@ jobs:
   # workflow's `build --release` to catch.
   release-targets:
     name: Build check ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, use_cross: true }
-          - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, use_cross: true }
-          - { os: macos-latest, target: x86_64-apple-darwin, use_cross: false }
-          - { os: macos-latest, target: aarch64-apple-darwin, use_cross: false }
+          - { target: x86_64-unknown-linux-musl }
+          - { target: aarch64-unknown-linux-musl }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -62,16 +60,38 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Install cross
-        if: matrix.use_cross
         uses: taiki-e/install-action@cross
       - name: Check
-        shell: bash
-        run: |
-          if [[ "${{ matrix.use_cross }}" == "true" ]]; then
-            cross check --release --target ${{ matrix.target }}
-          else
-            cargo check --release --target ${{ matrix.target }}
-          fi
+        run: cross check --release --target ${{ matrix.target }}
+
+  # Both Apple targets share one runner: hosted macOS capacity is scarce enough
+  # that queued jobs get cancelled without ever starting, so ask for one, not two.
+  apple-targets:
+    name: Check Apple targets
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin, aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --release --target x86_64-apple-darwin --target aarch64-apple-darwin
+
+  # Branch protection requires one status per target, so report the shared job's
+  # result under each name. `always()` matters: a skipped job counts as passing.
+  apple-target-status:
+    name: Build check ${{ matrix.target }}
+    needs: apple-targets
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    steps:
+      - name: Require the Apple check to have succeeded
+        run: test "${{ needs.apple-targets.result }}" = success
 
   commit-lint:
     name: Commit Lint
