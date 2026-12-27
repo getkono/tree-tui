@@ -210,6 +210,10 @@ warnings), and the test suite. Run `hk install` once after cloning to activate t
 GitHub Actions runs format checks, Clippy, tests, and a build check for each released target
 on pushes to `master` and pull requests.
 
+Pull requests also run [vibe-check](https://github.com/getkono/vibe-check), on trial beside that
+workflow and not a required check. It adds checks that `mise run check` does not run, such as rustdoc,
+cargo-deny, typos and workflow linting; see `vibe-check.toml`.
+
 ## License
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.

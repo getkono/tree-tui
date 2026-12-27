@@ -55,8 +55,12 @@ mise run fmt-check   # formatting
 mise run lint        # Clippy (deny warnings)
 ```
 
-Or run all three with `mise run check`. Hooks (via hk) and CI run the same `mise` tasks,
-so anything green locally is green in CI.
+Or run all three with `mise run check`. Hooks (via hk) and the `CI` workflow's test job
+run the same `mise` tasks, so what is green locally is green there.
+
+`mise run check` does not cover the `vibe-check` job, a trial that runs beside CI on pull requests and
+is not a required check. It also blocks on rustdoc, cargo-deny, typos, taplo, actionlint, zizmor and
+shellcheck findings; its settings and baselines are in `vibe-check.toml`.
 
 ## Conventions
 
