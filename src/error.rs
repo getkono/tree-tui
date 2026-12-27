@@ -12,6 +12,9 @@ pub enum AppError {
     /// The target path exists but is not a directory.
     #[error("not a directory: {0}")]
     NotADirectory(PathBuf),
+    /// The target directory is in no git repository, and `--no-git` was absent.
+    #[error("not inside a git repository: {0} (pass --no-git to open it anyway)")]
+    NotARepo(PathBuf),
     /// An `--exclude` path does not exist under the target, or cannot be read.
     #[error("cannot exclude {path}")]
     ExcludeUnreadable {

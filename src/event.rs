@@ -28,7 +28,7 @@ const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(80);
 /// an idle, fully-loaded tree consumes no CPU.
 pub async fn run(terminal: &mut DefaultTerminal, app: &mut App) -> color_eyre::Result<()> {
     let started = Instant::now();
-    let mut scan_rx = scan::spawn(app.root.clone(), app.root_label.clone());
+    let mut scan_rx = scan::spawn(app.root.clone(), app.root_label.clone(), app.nested);
     // Background lens computations report their results over this channel. The
     // original sender lives for the whole loop, so the receiver never closes.
     let (lens_tx, mut lens_rx) = mpsc::unbounded_channel::<LayerResult>();
@@ -73,7 +73,7 @@ pub async fn run(terminal: &mut DefaultTerminal, app: &mut App) -> color_eyre::R
             // any already in flight (no redraw — nothing visible changes yet).
             Some(()) = async { fs_watch.as_mut().unwrap().rx.recv().await }, if fs_watch.is_some() => {
                 if rescan_rx.is_none() {
-                    rescan_rx = Some(scan::spawn(app.root.clone(), app.root_label.clone()));
+                    rescan_rx = Some(scan::spawn(app.root.clone(), app.root_label.clone(), app.nested));
                 } else {
                     rescan_again = true;
                 }
@@ -87,7 +87,7 @@ pub async fn run(terminal: &mut DefaultTerminal, app: &mut App) -> color_eyre::R
                 }
                 if rescan_again {
                     rescan_again = false;
-                    rescan_rx = Some(scan::spawn(app.root.clone(), app.root_label.clone()));
+                    rescan_rx = Some(scan::spawn(app.root.clone(), app.root_label.clone(), app.nested));
                 }
                 redraw = true;
             },

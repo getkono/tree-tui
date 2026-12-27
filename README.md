@@ -98,6 +98,9 @@ tree [dir]           # explore [dir] (default: .) through swappable lenses
 tree --icons <tier>  # glyph tier: unicode (default), nerd, or ascii
 tree --hide <list>   # start with line facets hidden in the code lens: test, generated, bench, comment, blank
 tree -e <path>       # start with <path> excluded from the totals; repeatable (long form: --exclude)
+tree --worktrees     # include linked git worktrees nested in [dir]
+tree --submodules    # include submodules and other repositories nested in [dir]
+tree --no-git        # allow a [dir] that is not in a git repository
 tree -V, --version   # print version + build info (commit, build time, profile, rustc, target)
 tree -h, --help      # print usage
 ```
@@ -112,6 +115,14 @@ characters. Set `TREE_TUI_ICONS` to make the choice stick.
 `--exclude` is the `x` key applied at startup: the file or directory stays in the tree, dimmed and
 subtracted from every total, until `x` brings it back. Paths are relative to `[dir]`, one per flag:
 `tree ~/repo -e docs/ -e vendor/`. One that does not exist, or is not inside `[dir]`, is an error.
+
+`tree` describes one git repository: `[dir]` must be a repository or any directory inside one, and
+anything else is an error unless you pass `--no-git`. (Up to 0.3.3, any directory opened without a
+flag.) Checkouts nested below `[dir]` are left out, so a worktree kept inside the repository does not
+count the same source twice. `--worktrees` brings back linked worktrees; `--submodules` brings back
+submodules and independent clones. A worktree or submodule you open directly is shown as usual, and
+with `--no-git` outside a repository nothing nested is left out. The churn and status lenses only
+ever cover the repository `[dir]` is in.
 
 ### Keybindings
 
@@ -155,7 +166,8 @@ The TUI owns the terminal, so logs go to a file and only when asked. Set `TREE_L
 
 1. **Walk** — an `ignore`-based filesystem walk (the same crate hangshu uses), unioned with the git
    index so a tracked-but-gitignored file still appears, builds the arena-backed tree skeleton and
-   records each file's size. This runs once, eagerly.
+   records each file's size. It stops at nested worktrees and repositories unless asked to include
+   them. This runs once, eagerly.
 2. **Lenses** — a `Lens` is an exhaustive enum that decides *what* is shown and *how* (columns, the
    primary value, sortable sub-keys). Sorting reads a precomputed per-node value slice, so one
    routine serves every lens.

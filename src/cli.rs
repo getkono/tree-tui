@@ -1,5 +1,6 @@
 //! Strict command-line parsing: `tree [dir]` plus `--icons`, `--hide`,
-//! `-e/--exclude`, `-V/--version`, and `-h/--help`.
+//! `-e/--exclude`, `--worktrees`, `--submodules`, `--no-git`, `-V/--version`,
+//! and `-h/--help`.
 //!
 //! The grammar is intentionally tight — at most one positional directory
 //! (defaulting to `.`), no unknown flags, no extra positionals. Anything else is
@@ -13,6 +14,7 @@ use std::path::PathBuf;
 
 use karet_filetype::IconStyle;
 
+use crate::collect::Nested;
 use crate::model::{Facet, Hidden};
 
 /// Environment variable consulted when `--icons` is absent.
@@ -42,6 +44,10 @@ pub enum Command {
         /// The paths excluded from the totals at startup (`--exclude`), as
         /// given: relative to `dir`, not to the working directory.
         exclude: Vec<PathBuf>,
+        /// The nested checkouts to walk into (`--worktrees`, `--submodules`).
+        nested: Nested,
+        /// Whether `dir` may lie outside any git repository (`--no-git`).
+        no_git: bool,
     },
     /// Print the version / build report and exit.
     Version,
@@ -99,6 +105,8 @@ where
     let mut icons: Option<IconStyle> = None;
     let mut hide = Hidden::default();
     let mut exclude = Vec::new();
+    let mut nested = Nested::default();
+    let mut no_git = false;
     let mut args = args.into_iter().map(Into::into);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -128,6 +136,9 @@ where
             s if s.starts_with("--exclude=") => {
                 exclude.push(PathBuf::from(&s["--exclude=".len()..]));
             }
+            "--worktrees" => nested.worktrees = true,
+            "--submodules" => nested.submodules = true,
+            "--no-git" => no_git = true,
             s if s.starts_with('-') && s != "-" => return Err(CliError::UnknownFlag(arg)),
             _ if dir.is_some() => return Err(CliError::ExtraArg(arg)),
             _ => dir = Some(arg),
@@ -138,6 +149,8 @@ where
         icons,
         hide,
         exclude,
+        nested,
+        no_git,
     })
 }
 
@@ -183,6 +196,9 @@ pub fn usage() -> String {
            {BIN_NAME} --icons <tier>  glyph tier: unicode (default), nerd, or ascii\n  \
            {BIN_NAME} --hide <list>   hide line facets from the code lens ({hide}), comma-separated\n  \
            {BIN_NAME} -e <path>       leave <path>, relative to [dir], out of the totals (also --exclude); repeatable\n  \
+           {BIN_NAME} --worktrees     include linked git worktrees nested in [dir]\n  \
+           {BIN_NAME} --submodules    include submodules and other repositories nested in [dir]\n  \
+           {BIN_NAME} --no-git        allow a [dir] that is not in a git repository\n  \
            {BIN_NAME} -V, --version   print version and build info\n  \
            {BIN_NAME} -h, --help      print this help\n\
          \n\
@@ -205,6 +221,8 @@ mod tests {
             icons: None,
             hide: Hidden::default(),
             exclude: Vec::new(),
+            nested: Nested::default(),
+            no_git: false,
         }
     }
 
@@ -215,6 +233,8 @@ mod tests {
             icons: None,
             hide: Hidden::default(),
             exclude: paths.iter().map(PathBuf::from).collect(),
+            nested: Nested::default(),
+            no_git: false,
         }
     }
 
@@ -249,6 +269,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn git_scope_flags_combine_on_either_side_of_the_dir() {
+        for (args, worktrees, submodules, no_git) in [
+            (&["src"][..], false, false, false),
+            (&["--worktrees", "src"], true, false, false),
+            (&["src", "--submodules"], false, true, false),
+            (&["src", "--no-git"], false, false, true),
+            (
+                &["--no-git", "--worktrees", "src", "--submodules"],
+                true,
+                true,
+                true,
+            ),
+        ] {
+            assert_eq!(
+                parse_args(args).unwrap(),
+                Command::Run {
+                    dir: "src".into(),
+                    icons: None,
+                    hide: Hidden::default(),
+                    exclude: Vec::new(),
+                    nested: Nested {
+                        worktrees,
+                        submodules,
+                    },
+                    no_git,
+                },
+                "{args:?}"
+            );
+        }
+    }
+
     fn hidden(facets: &[Facet]) -> Hidden {
         let mut hide = Hidden::default();
         for &facet in facets {
@@ -264,6 +316,8 @@ mod tests {
             icons: None,
             hide: hidden(&[Facet::Comment, Facet::Blank]),
             exclude: Vec::new(),
+            nested: Nested::default(),
+            no_git: false,
         };
         assert_eq!(
             parse_args(&["--hide", "comment,blank", "src"]).unwrap(),
@@ -280,6 +334,8 @@ mod tests {
                 icons: None,
                 hide: hidden(&[Facet::Blank]),
                 exclude: Vec::new(),
+                nested: Nested::default(),
+                no_git: false,
             }
         );
     }
@@ -315,6 +371,8 @@ mod tests {
                     icons: Some(IconStyle::Ascii),
                     hide: Hidden::default(),
                     exclude: Vec::new(),
+                    nested: Nested::default(),
+                    no_git: false,
                 }
             );
         }

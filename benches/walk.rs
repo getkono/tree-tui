@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use tree_tui::collect::{repo_files, walk_with, walk_with_sequential};
+use tree_tui::collect::{Nested, repo_files, walk_with, walk_with_sequential};
 
 /// The synthetic sweep when `TREE_TUI_BENCH_FILES` is unset.
 const DEFAULT_SYNTHETIC_FILES: &[usize] = &[2_000];
@@ -99,13 +99,27 @@ fn bench_root(
     group.measurement_time(Duration::from_secs(10));
 
     group.bench_function("sequential", |b| {
-        b.iter(|| black_box(walk_with_sequential(black_box(root), tracked, in_repo)))
+        b.iter(|| {
+            black_box(walk_with_sequential(
+                black_box(root),
+                tracked,
+                in_repo,
+                Nested::default(),
+            ))
+        })
     });
     group.bench_function("parallel", |b| {
-        b.iter(|| black_box(walk_with(black_box(root), tracked, in_repo)))
+        b.iter(|| {
+            black_box(walk_with(
+                black_box(root),
+                tracked,
+                in_repo,
+                Nested::default(),
+            ))
+        })
     });
     group.bench_function("parallel/traversal-only", |b| {
-        b.iter(|| black_box(walk_with(black_box(root), &[], in_repo)))
+        b.iter(|| black_box(walk_with(black_box(root), &[], in_repo, Nested::default())))
     });
 
     group.finish();

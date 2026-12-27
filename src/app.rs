@@ -13,7 +13,7 @@ use ratatui::layout::{Constraint, Rect};
 use ratatui::widgets::{Row, TableState};
 
 use crate::action::{self, Action};
-use crate::collect::LayerResult;
+use crate::collect::{LayerResult, Nested};
 use crate::model::{
     self, ChurnData, CodeData, Facet, Hidden, Layer, Lens, NodeId, NodeKind, SortDir, StatusData,
     SubKey, Tree,
@@ -253,6 +253,8 @@ pub struct App {
     /// Short hash of the repository's current `HEAD`, shown in the header. `None`
     /// outside a git repository or on an unborn `HEAD`.
     pub head_hash: Option<String>,
+    /// The nested checkouts every walk of the root descends into.
+    pub nested: Nested,
     /// The facets hidden when the tree first loads (`--hide`).
     pub start_hidden: Hidden,
     /// The nodes excluded when the tree first loads (`--exclude`), keyed like
@@ -277,6 +279,7 @@ impl App {
             pending_capture: None,
             repo: false,
             head_hash: None,
+            nested: Nested::default(),
             start_hidden: Hidden::default(),
             start_excluded: HashSet::new(),
         }

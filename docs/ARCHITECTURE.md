@@ -21,6 +21,12 @@ walk (ignore, parallel)  ──►  build_skeleton  ──►  Tree (skeleton + 
   index, so a tracked-but-gitignored one still gets a node) plus every untracked file git wouldn't
   ignore. Hidden-filtering is off — a dot-entry is an ordinary file — so `.git`/`.jj` are pruned
   explicitly. Non-code files appear too.
+- The walk **stops at nested checkouts**. A directory below the root with a `.git` of its own is
+  pruned, unless `collect::Nested` (`--worktrees`, `--submodules`) includes its kind. A `.git` file
+  whose git directory has a `commondir` is a linked worktree; any other valid `.git` counts as a
+  submodule, independent clones included. The root itself is exempt, and so is everything when the
+  root is in no repository (`--no-git`). Tracked files are unioned in afterwards, so one tracked by
+  the enclosing repository appears even below a nested checkout.
 - The walk **traverses in parallel** (`ignore`'s `build_parallel`, one accumulator per thread
   merged once at the end). It is the app's only eager cost, and it runs on more than startup: every
   debounced batch of filesystem events that holds a change (anything but a read: a create, modify,

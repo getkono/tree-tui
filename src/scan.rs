@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
-use crate::collect;
+use crate::collect::{self, Nested};
 use crate::model::{Tree, build_skeleton};
 
 /// The result of the initial directory walk.
@@ -23,12 +23,13 @@ pub struct ScanOutcome {
     pub head: Option<String>,
 }
 
-/// Walk `root` on a blocking thread, returning a receiver for the skeleton.
-pub fn spawn(root: PathBuf, root_label: String) -> oneshot::Receiver<ScanOutcome> {
+/// Walk `root` on a blocking thread, entering the checkouts `nested` names, and
+/// return a receiver for the skeleton.
+pub fn spawn(root: PathBuf, root_label: String, nested: Nested) -> oneshot::Receiver<ScanOutcome> {
     let (tx, rx) = oneshot::channel();
     tokio::task::spawn_blocking(move || {
         let started = Instant::now();
-        let result = collect::walk(&root);
+        let result = collect::walk(&root, nested);
         let tree = build_skeleton(&result.files, &result.dirs, root_label);
         let repo = collect::is_repo(&root);
         let head = collect::head_short_hash(&root);

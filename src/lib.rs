@@ -34,6 +34,7 @@ use std::process::ExitCode;
 
 use app::App;
 use cli::Command;
+use collect::Nested;
 use error::AppError;
 use karet_filetype::IconStyle;
 use model::Hidden;
@@ -62,10 +63,12 @@ pub async fn run_cli() -> ExitCode {
             icons,
             hide,
             exclude,
+            nested,
+            no_git,
         }) => {
             let _log_guard = logging::init();
             let icons = cli::resolve_icons(icons, std::env::var(cli::ICONS_ENV).ok().as_deref());
-            match run(dir, icons, hide, &exclude).await {
+            match run(dir, icons, hide, &exclude, nested, no_git).await {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     // Concise, chained message for expected errors; the
@@ -90,8 +93,11 @@ async fn run(
     icons: IconStyle,
     hide: Hidden,
     exclude: &[PathBuf],
+    nested: Nested,
+    no_git: bool,
 ) -> color_eyre::Result<()> {
     let root = validate_dir(&dir)?;
+    require_repo(&dir, &root, no_git)?;
     let excluded = exclude
         .iter()
         .map(|path| validate_exclude(&root, path))
@@ -101,6 +107,7 @@ async fn run(
 
     ui::theme::set_icon_style(icons);
     let mut app = App::new(root, label);
+    app.nested = nested;
     app.start_hidden = hide;
     app.start_excluded = excluded;
     // Images in the preview / reader use the Kitty graphics protocol where the
@@ -122,6 +129,16 @@ fn validate_dir(dir: &Path) -> color_eyre::Result<PathBuf> {
         return Err(AppError::NotADirectory(dir.to_path_buf()).into());
     }
     Ok(std::fs::canonicalize(dir)?)
+}
+
+/// Refuse a `root` that is in no git repository, unless `--no-git` allows it.
+/// `dir` is the same directory as the user spelled it, for the message.
+fn require_repo(dir: &Path, root: &Path, no_git: bool) -> Result<(), AppError> {
+    if no_git || collect::is_repo(root) {
+        Ok(())
+    } else {
+        Err(AppError::NotARepo(dir.to_path_buf()))
+    }
 }
 
 /// Resolve an `--exclude` path against the canonical `root`, returning it in the
@@ -197,6 +214,31 @@ mod tests {
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_root_outside_a_repository_needs_no_git() {
+        let fixture = Fixture::new("no-repo");
+        let root = fixture.0.join("root");
+        if collect::is_repo(&root) {
+            return; // the temp dir itself sits in a repository
+        }
+        let err = require_repo(Path::new("given"), &root, false).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "not inside a git repository: given (pass --no-git to open it anyway)"
+        );
+        assert!(require_repo(&root, &root, true).is_ok());
+    }
+
+    #[test]
+    fn any_directory_of_a_repository_is_a_valid_root() {
+        let fixture = Fixture::new("repo");
+        let root = fixture.0.join("root");
+        gix::init(&root).expect("create a repository");
+        for dir in [root.clone(), root.join("docs")] {
+            assert!(require_repo(&dir, &dir, false).is_ok(), "{dir:?}");
         }
     }
 

@@ -8,6 +8,11 @@
 //! (`.git`, `.jj`, `.hg`, `.svn`) is pruned explicitly, because `ignore`
 //! excludes it only by way of the hidden filter this module turns off.
 //!
+//! The walk also stops where the repository does. A directory below the root
+//! that is a checkout of its own — a linked worktree, a submodule, or an
+//! independent clone — is pruned unless [`Nested`] asks for it: a worktree in
+//! particular is a second copy of the same source, and would double every total.
+//!
 //! The traversal is **parallel**. It is the one eager cost in the app — it runs
 //! before the first frame, and again on every debounced filesystem event — and
 //! it is stat-bound, so it scales with threads. [`walk_with_sequential`] is the
@@ -37,10 +42,39 @@ pub struct WalkResult {
     pub dirs: Vec<PathBuf>,
 }
 
+/// Which checkouts nested below the root to walk into. The default is neither.
+///
+/// Only consulted when the root is in a repository: outside one there is no
+/// enclosing repository for a checkout to be foreign to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Nested {
+    /// Linked worktrees (`git worktree add`).
+    pub worktrees: bool,
+    /// Submodules, and independent clones that merely sit inside the root.
+    pub submodules: bool,
+}
+
+impl Nested {
+    fn includes(self, kind: NestedKind) -> bool {
+        match kind {
+            NestedKind::Worktree => self.worktrees,
+            NestedKind::Submodule => self.submodules,
+        }
+    }
+}
+
+/// What kind of checkout a directory is the top level of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NestedKind {
+    Worktree,
+    /// A submodule or an independent clone.
+    Submodule,
+}
+
 /// Walk `root`, collecting files (with sizes) and directories.
-pub fn walk(root: &Path) -> WalkResult {
+pub fn walk(root: &Path, nested: Nested) -> WalkResult {
     let (in_repo, tracked) = git::repo_files(root);
-    walk_with(root, &tracked, in_repo)
+    walk_with(root, &tracked, in_repo, nested)
 }
 
 /// The walk proper, with the git-dependent inputs passed in so the union and
@@ -49,8 +83,8 @@ pub fn walk(root: &Path) -> WalkResult {
 /// Thread count is `ignore`'s own default — `available_parallelism`, capped at
 /// 12 — rather than a number this crate invents.
 #[doc(hidden)]
-pub fn walk_with(root: &Path, tracked: &[PathBuf], in_repo: bool) -> WalkResult {
-    walk_parallel(root, tracked, in_repo).0
+pub fn walk_with(root: &Path, tracked: &[PathBuf], in_repo: bool, nested: Nested) -> WalkResult {
+    walk_parallel(root, tracked, in_repo, nested).0
 }
 
 /// [`walk_with`], plus how many traversal threads contributed findings.
@@ -59,9 +93,14 @@ pub fn walk_with(root: &Path, tracked: &[PathBuf], in_repo: bool) -> WalkResult 
 /// differential against the sequential walk says nothing about the per-thread
 /// merge if only one thread ever accumulated, and on a narrow tree that is
 /// exactly what happens — `ignore` hands work out one directory at a time.
-fn walk_parallel(root: &Path, tracked: &[PathBuf], in_repo: bool) -> (WalkResult, usize) {
+fn walk_parallel(
+    root: &Path,
+    tracked: &[PathBuf],
+    in_repo: bool,
+    nested: Nested,
+) -> (WalkResult, usize) {
     let merged = Mutex::new(Findings::default());
-    builder(root, in_repo)
+    builder(root, in_repo, nested)
         .build_parallel()
         .visit(&mut VisitorBuilder {
             root,
@@ -84,11 +123,16 @@ fn walk_parallel(root: &Path, tracked: &[PathBuf], in_repo: bool) -> (WalkResult
 /// against and as the benchmark baseline — `#[cfg(test)]` would put it out of
 /// reach of `benches/`, which is a separate crate. Production never calls it.
 #[doc(hidden)]
-pub fn walk_with_sequential(root: &Path, tracked: &[PathBuf], in_repo: bool) -> WalkResult {
+pub fn walk_with_sequential(
+    root: &Path,
+    tracked: &[PathBuf],
+    in_repo: bool,
+    nested: Nested,
+) -> WalkResult {
     let mut files: Vec<(PathBuf, u64)> = Vec::new();
     let mut dirs = Vec::new();
 
-    for result in builder(root, in_repo).build() {
+    for result in builder(root, in_repo, nested).build() {
         let Ok(entry) = result else {
             continue; // unreadable entry: skip rather than fail the whole scan
         };
@@ -177,12 +221,15 @@ impl Drop for Visitor<'_> {
 /// stand, so `.git/info/exclude` and gitdir files (linked worktrees and
 /// submodules keep `.git` as a *file*) resolve as git resolves them. Outside
 /// one, `require_git(false)` is what makes a stray `.gitignore` apply at all.
-fn builder(root: &Path, in_repo: bool) -> WalkBuilder {
+/// It scopes `nested` too, which means nothing without an enclosing repository.
+fn builder(root: &Path, in_repo: bool, nested: Nested) -> WalkBuilder {
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false)
         .require_git(in_repo)
-        .filter_entry(|entry| !is_vcs_dir(entry));
+        .filter_entry(move |entry| {
+            !is_vcs_dir(entry) && !(in_repo && is_skipped_checkout(entry, nested))
+        });
     builder
 }
 
@@ -276,6 +323,44 @@ fn is_vcs_dir(entry: &DirEntry) -> bool {
     )
 }
 
+/// Whether an entry is a nested checkout that `nested` leaves out. The root is
+/// never one: a worktree or submodule opened directly is what was asked for.
+fn is_skipped_checkout(entry: &DirEntry, nested: Nested) -> bool {
+    entry.depth() > 0
+        && entry.file_type().is_some_and(|ft| ft.is_dir())
+        && nested_kind(entry.path()).is_some_and(|kind| !nested.includes(kind))
+}
+
+/// Which kind of checkout `dir` is the top level of, or `None` for an ordinary
+/// directory. Costs one `stat` unless there is a `.git` to look into.
+fn nested_kind(dir: &Path) -> Option<NestedKind> {
+    let dot_git = dir.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    if !meta.is_file() {
+        // `HEAD` is what makes git itself accept the directory as a repository.
+        return std::fs::symlink_metadata(dot_git.join("HEAD"))
+            .is_ok()
+            .then_some(NestedKind::Submodule);
+    }
+
+    let body = std::fs::read_to_string(&dot_git).ok()?;
+    // Relative for a submodule, and for a worktree if git is so configured;
+    // `join` keeps an absolute one as it is.
+    let git_dir = dir.join(body.strip_prefix("gitdir:")?.trim());
+    // Only a linked worktree's git directory borrows from another one. Once that
+    // directory is gone (its repository moved, say), its path has to do.
+    let worktree = git_dir.join("commondir").exists()
+        || (!git_dir.exists()
+            && git_dir
+                .parent()
+                .is_some_and(|parent| parent.ends_with("worktrees")));
+    Some(if worktree {
+        NestedKind::Worktree
+    } else {
+        NestedKind::Submodule
+    })
+}
+
 /// Whether `path` is a symlink resolving to a directory (a broken link is not).
 fn links_to_dir(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_dir())
@@ -331,7 +416,7 @@ mod tests {
         /// The walk's file set, as sorted strings for readable assertions.
         fn walked(&self, tracked: &[&str], in_repo: bool) -> Vec<String> {
             let tracked: Vec<PathBuf> = tracked.iter().map(PathBuf::from).collect();
-            let result = walk_with(&self.0, &tracked, in_repo);
+            let result = walk_with(&self.0, &tracked, in_repo, Nested::default());
             let mut names: Vec<String> = result
                 .files
                 .iter()
@@ -343,7 +428,7 @@ mod tests {
 
         fn size_of(&self, tracked: &[&str], rel: &str) -> Option<u64> {
             let tracked: Vec<PathBuf> = tracked.iter().map(PathBuf::from).collect();
-            walk_with(&self.0, &tracked, false)
+            walk_with(&self.0, &tracked, false, Nested::default())
                 .files
                 .into_iter()
                 .find(|(p, _)| p == Path::new(rel))
@@ -511,6 +596,157 @@ mod tests {
         true
     }
 
+    /// A root holding one ordinary file and one checkout of each kind.
+    fn checkouts(tag: &str) -> TempRoot {
+        let root = TempRoot::new(tag);
+        root.write("src/main.rs", "fn main() {}\n");
+        root.write(".git/worktrees/wt/commondir", "../..\n");
+        root.write(".git/modules/sub/HEAD", "ref: refs/heads/main\n");
+
+        let admin = root.0.join(".git/worktrees/wt");
+        root.write("wt-abs/.git", &format!("gitdir: {}\n", admin.display()));
+        root.write("wt-abs/f", "x\n");
+        root.write("trees/wt-rel/.git", "gitdir: ../../.git/worktrees/wt\n");
+        root.write("trees/wt-rel/f", "x\n");
+        root.write("wt-stale/.git", "gitdir: /gone/.git/worktrees/old\n");
+        root.write("wt-stale/f", "x\n");
+        root.write("sub/.git", "gitdir: ../.git/modules/sub\n");
+        root.write("sub/f", "x\n");
+        root.write("clone/.git/HEAD", "ref: refs/heads/main\n");
+        root.write("clone/f", "x\n");
+        root
+    }
+
+    fn walked_nested(root: &Path, in_repo: bool, nested: Nested) -> Vec<String> {
+        let mut names: Vec<String> = walk_with(root, &[], in_repo, nested)
+            .files
+            .iter()
+            .map(|(rel, _)| rel.to_string_lossy().replace('\\', "/"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    const WORKTREE_FILES: [&str; 3] = ["trees/wt-rel/f", "wt-abs/f", "wt-stale/f"];
+    const SUBMODULE_FILES: [&str; 2] = ["clone/f", "sub/f"];
+
+    #[test]
+    fn nested_checkouts_are_left_out_unless_their_kind_is_included() {
+        let root = checkouts("nested");
+        for (worktrees, submodules) in [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let mut expected = vec!["src/main.rs"];
+            if worktrees {
+                expected.extend(WORKTREE_FILES);
+            }
+            if submodules {
+                expected.extend(SUBMODULE_FILES);
+            }
+            expected.sort_unstable();
+            let nested = Nested {
+                worktrees,
+                submodules,
+            };
+            assert_eq!(walked_nested(&root.0, true, nested), expected, "{nested:?}");
+        }
+
+        let dirs = normalized(&walk_with(&root.0, &[], true, Nested::default())).1;
+        assert_eq!(
+            dirs,
+            [PathBuf::from("src"), PathBuf::from("trees")],
+            "a skipped checkout leaves no row of its own"
+        );
+    }
+
+    #[test]
+    fn nested_checkouts_are_ordinary_directories_outside_a_repository() {
+        let root = checkouts("nested-no-repo");
+        let all = Nested {
+            worktrees: true,
+            submodules: true,
+        };
+        assert_eq!(
+            walked_nested(&root.0, false, Nested::default()),
+            walked_nested(&root.0, true, all)
+        );
+    }
+
+    #[test]
+    fn a_checkout_opened_directly_is_walked() {
+        let root = checkouts("nested-root");
+        for dir in ["wt-abs", "trees/wt-rel", "wt-stale", "sub", "clone"] {
+            assert_eq!(
+                walked_nested(&root.0.join(dir), true, Nested::default()),
+                ["f"],
+                "{dir}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_worktree_inside_an_included_submodule_is_still_left_out() {
+        let root = checkouts("nested-deep");
+        root.write("sub/wt/.git", "gitdir: /gone/worktrees/w\n");
+        root.write("sub/wt/f", "x\n");
+        let nested = Nested {
+            submodules: true,
+            ..Nested::default()
+        };
+        let walked = walked_nested(&root.0, true, nested);
+        assert!(walked.contains(&"sub/f".to_string()));
+        assert!(!walked.contains(&"sub/wt/f".to_string()), "{walked:?}");
+    }
+
+    #[test]
+    fn a_dot_git_that_is_no_repository_is_not_a_boundary() {
+        let root = TempRoot::new("not-a-repo");
+        root.write("a/.git/config", "[core]\n");
+        root.write("a/f", "x\n");
+        root.write("b/.git", "something else\n");
+        root.write("b/f", "x\n");
+        assert_eq!(root.walked(&[], true), ["a/f", "b/f"]);
+    }
+
+    #[test]
+    fn a_tracked_file_below_a_nested_checkout_still_appears() {
+        let root = checkouts("nested-tracked");
+        assert_eq!(root.walked(&["clone/f"], true), ["clone/f", "src/main.rs"]);
+    }
+
+    /// The `.git` file as git itself writes it, rather than as the fixtures do.
+    #[test]
+    fn a_worktree_git_created_is_left_out() {
+        let root = TempRoot::new("real-worktree");
+        root.write("main.rs", "fn main() {}\n");
+        if !git_init(
+            &root.0,
+            &[
+                &["init", "-q"],
+                &["add", "main.rs"],
+                &["-c", "commit.gpgsign=false", "commit", "-qm", "x"],
+                &["worktree", "add", "-q", "trees/wt"],
+            ],
+        ) {
+            return; // no usable `git`: skip rather than fail
+        }
+
+        let files = |nested| normalized(&walk(&root.0, nested)).0;
+        let names = |nested| {
+            files(nested)
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Nested::default()), [PathBuf::from("main.rs")]);
+        assert_eq!(
+            names(Nested {
+                worktrees: true,
+                ..Nested::default()
+            }),
+            [PathBuf::from("main.rs"), PathBuf::from("trees/wt/main.rs")]
+        );
+    }
+
     /// The union against a *real* index. Without this, stubbing
     /// `git::repo_files` to return nothing leaves every other test green:
     /// this crate tracks no ignored path, so the union contributes nothing to
@@ -539,7 +775,7 @@ mod tests {
             "the index must report the force-added path: {tracked:?}"
         );
 
-        let mut walked: Vec<String> = walk(&root.0)
+        let mut walked: Vec<String> = walk(&root.0, Nested::default())
             .files
             .iter()
             .map(|(rel, _)| rel.to_string_lossy().replace('\\', "/"))
@@ -597,8 +833,13 @@ mod tests {
         let (in_repo, tracked) = git::repo_files(root);
 
         assert_eq!(
-            normalized(&walk_with(root, &tracked, in_repo)),
-            normalized(&walk_with_sequential(root, &tracked, in_repo)),
+            normalized(&walk_with(root, &tracked, in_repo, Nested::default())),
+            normalized(&walk_with_sequential(
+                root,
+                &tracked,
+                in_repo,
+                Nested::default()
+            )),
             "the parallel walk found a different tree than the sequential one"
         );
     }
@@ -711,7 +952,12 @@ mod tests {
                 root.write(&format!("d{d}/f{f}.rs"), "fn f() {}\n");
             }
         }
-        let expected = normalized(&walk_with_sequential(root.path(), &[], false));
+        let expected = normalized(&walk_with_sequential(
+            root.path(),
+            &[],
+            false,
+            Nested::default(),
+        ));
 
         // On a single-core machine there is nothing to fan out to and `ignore`
         // runs one worker. The counts still hold; only the fan-out claim lapses.
@@ -720,7 +966,7 @@ mod tests {
         let mut fanned_out = 0;
 
         for run in 0..RUNS {
-            let (result, workers) = walk_parallel(root.path(), &[], false);
+            let (result, workers) = walk_parallel(root.path(), &[], false, Nested::default());
             assert_eq!(
                 result.files.len(),
                 DIRS * PER_DIR,
@@ -752,7 +998,11 @@ mod tests {
         if !git::is_repo(root) {
             return;
         }
-        let files: HashSet<PathBuf> = walk(root).files.into_iter().map(|(p, _)| p).collect();
+        let files: HashSet<PathBuf> = walk(root, Nested::default())
+            .files
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
 
         assert!(files.contains(Path::new(".gitignore")), "tracked dotfile");
         assert!(
@@ -874,6 +1124,10 @@ mod props {
         in_repo: bool,
         /// `(target selection, kind)` for symlinks placed at the root.
         links: Vec<(prop::sample::Index, u8)>,
+        /// `(directory selection, is a worktree)` for nested checkouts: the
+        /// parent of a generated path is given a valid `.git`.
+        checkouts: Vec<(prop::sample::Index, bool)>,
+        nested: Nested,
     }
 
     /// `prop::sample::Index` rather than a `0..N` range: it resolves against the
@@ -891,14 +1145,23 @@ mod props {
             prop::collection::vec(any::<prop::sample::Index>(), 0..=8),
             any::<bool>(),
             prop::collection::vec((any::<prop::sample::Index>(), 0u8..3), 0..=3),
+            prop::collection::vec((any::<prop::sample::Index>(), any::<bool>()), 0..=3),
+            (any::<bool>(), any::<bool>()),
         )
-            .prop_map(|(paths, ignore_rules, tracked, in_repo, links)| Spec {
-                paths,
-                ignore_rules,
-                tracked,
-                in_repo,
-                links,
-            })
+            .prop_map(
+                |(paths, ignore_rules, tracked, in_repo, links, checkouts, nested)| Spec {
+                    paths,
+                    ignore_rules,
+                    tracked,
+                    in_repo,
+                    links,
+                    checkouts,
+                    nested: Nested {
+                        worktrees: nested.0,
+                        submodules: nested.1,
+                    },
+                },
+            )
     }
 
     impl Spec {
@@ -914,6 +1177,18 @@ mod props {
                     .map(|r| format!("{r}\n"))
                     .collect::<String>();
                 let _ = root.try_write(".gitignore", &body);
+            }
+            for (target, worktree) in &self.checkouts {
+                let path = target.get(&self.paths);
+                if path.len() < 2 {
+                    continue; // the root, which is never a nested checkout
+                }
+                let dir = path[..path.len() - 1].join("/");
+                let _ = if *worktree {
+                    root.try_write(&format!("{dir}/.git"), "gitdir: /gone/worktrees/w\n")
+                } else {
+                    root.try_write(&format!("{dir}/.git/HEAD"), "ref: refs/heads/main\n")
+                };
             }
             self.place_links(root);
 
@@ -952,7 +1227,7 @@ mod props {
     fn walked(spec: &Spec) -> (TempRoot, Vec<PathBuf>, WalkResult) {
         let root = TempRoot::new("prop");
         let tracked = spec.materialize(&root);
-        let result = walk_with(root.path(), &tracked, spec.in_repo);
+        let result = walk_with(root.path(), &tracked, spec.in_repo, spec.nested);
         (root, tracked, result)
     }
 
@@ -1010,8 +1285,8 @@ mod props {
             let root = TempRoot::new("prop");
             let tracked = spec.materialize(&root);
 
-            let parallel = walk_with(root.path(), &tracked, spec.in_repo);
-            let sequential = walk_with_sequential(root.path(), &tracked, spec.in_repo);
+            let parallel = walk_with(root.path(), &tracked, spec.in_repo, spec.nested);
+            let sequential = walk_with_sequential(root.path(), &tracked, spec.in_repo, spec.nested);
 
             prop_assert_eq!(normalized(&parallel), normalized(&sequential));
         }

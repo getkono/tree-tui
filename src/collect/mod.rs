@@ -16,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::model::{ChurnData, CodeData, Lens, StatusData};
 
 pub use git::{head_short_hash, is_repo};
-pub use walk::{WalkResult, walk};
+pub use walk::{Nested, WalkResult, walk};
 // For `benches/walk.rs`, which is a separate crate and so cannot reach anything
 // private. `repo_files` lets it resolve the tracked set *outside* the measured
 // region, so the benchmark times the traversal and not gix's index read; the
