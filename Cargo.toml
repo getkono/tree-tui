@@ -59,7 +59,7 @@ futures = "0.3"
 hangshu = "0.2.0"
 # Filesystem walk that honors .gitignore/.ignore (the same crate hangshu uses);
 # the tree skeleton + per-file size come from this, independent of language.
-ignore = "0.4"
+ignore = "0.4.35"
 # Pure-Rust git (no external binary, no C toolchain) for the churn/status lenses.
 # Keep gix's defaults (they pull in the hash backend) and add what the lenses need.
 gix = { version = "0.91", features = [
@@ -85,11 +85,11 @@ karet-theme = { version = "0.8.0", features = ["view"] }
 # The grammars live on the parse host; karet-syntax's `lang-*` are pass-throughs,
 # so enabling the bundle here covers the whole highlight path.
 karet-treesitter = { version = "0.8.0", features = ["all-languages"] }
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["full"] }
-tracing = "0.1.44"
-tracing-appender = "0.2.5"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.1", features = ["full"] }
+tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-width = "0.2.3"
 notify-debouncer-full = "0.8.0"
 
