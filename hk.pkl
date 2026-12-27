@@ -1,4 +1,4 @@
-amends "package://github.com/jdx/hk/releases/download/v1.48.0/hk@1.48.0#/Config.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.19.0/hk@2.19.0#/Config.pkl"
 
 // Git hooks for tree-tui, driven by mise tasks (see mise.toml).
 //
