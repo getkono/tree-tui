@@ -3,6 +3,4 @@
 # real commit in `tree -V`. See `build.rs` and the Build step in
 # `.github/workflows/release-plz.yml`.
 [build.env]
-passthrough = [
-    "TREE_BUILD_SHA",
-]
+passthrough = ["TREE_BUILD_SHA"]

@@ -126,7 +126,8 @@ jobs:
           # The cross container has no git, so export the commit hash here (where
           # git is available) and forward it via Cross.toml; build.rs prefers this
           # over its local probe, keeping the Linux binaries' `-V` report accurate.
-          export TREE_BUILD_SHA="$(git rev-parse --short=9 HEAD)"
+          TREE_BUILD_SHA="$(git rev-parse --short=9 HEAD)"
+          export TREE_BUILD_SHA
           if [[ "${{ matrix.use_cross }}" == "true" ]]; then
             cross build --release --target ${{ matrix.target }}
           else

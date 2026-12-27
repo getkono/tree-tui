@@ -9,16 +9,10 @@ version = 1
 test = "cargo"
 features = "default"
 
-# These checks have findings that predate the trial. A baseline keeps each one
-# running and blocking on new findings, where turning it off would hide both.
-# Drop an entry once the files it names are clean.
+# This check has findings that predate the trial. A baseline keeps it running
+# and blocking on new findings, where turning it off would hide both. Drop the
+# entry once the files it names are clean.
 [baseline]
-# Formatting of Cross.toml and mise.toml.
-"repo.taplo" = true
-# SC2337 in scripts/gen-svg.sh.
-"repo.shellcheck" = true
-# SC2155 in release-plz.yml.
-"repo.actionlint" = true
 # Actions pinned by tag, broad permissions and persisted credentials in ci.yml
 # and release-plz.yml, and no Dependabot cooldown.
 "repo.zizmor" = true
