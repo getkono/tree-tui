@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/getkono/tree-tui/compare/v0.3.3...v0.4.0) - 2026-12-27
+
+### Added
+
+- *(cli)* [**breaking**] scope the tree to one git repository
+
+### Fixed
+
+- *(test)* isolate the walk tests' git from inherited GIT_* variables ([#117](https://github.com/getkono/tree-tui/pull/117))
+
+### Other
+
+- *(deps)* take the remaining compatible dependency updates ([#121](https://github.com/getkono/tree-tui/pull/121))
+- *(deps)* bump notify-debouncer-full to 0.8 ([#119](https://github.com/getkono/tree-tui/pull/119))
+- *(deps)* bump gix to 0.91 ([#115](https://github.com/getkono/tree-tui/pull/115))
+- *(deps)* bump hangshu to 0.2.0 ([#113](https://github.com/getkono/tree-tui/pull/113))
+- trial vibe-check v0.2.0 beside the existing CI ([#111](https://github.com/getkono/tree-tui/pull/111))
+
 ## [0.3.3](https://github.com/getkono/tree-tui/compare/v0.3.2...v0.3.3) - 2026-12-25
 
 ### Added

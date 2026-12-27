@@ -4978,7 +4978,7 @@ dependencies = [
 
 [[package]]
 name = "tree-tui"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "color-eyre",
  "criterion",
