@@ -1,0 +1,24 @@
+name: vibe-check
+
+# A trial, side by side with ci.yml: the same pull request gets both verdicts, so
+# they can be compared before anything in ci.yml is replaced. The checks and
+# their settings live in vibe-check.toml.
+#
+# Not a required status check, and deliberately without `continue-on-error`: a
+# failure has to be visible to be worth comparing.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  vibe-check:
+    name: vibe-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # vibe-check computes the merge base itself
+          persist-credentials: false
+      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0

@@ -11,7 +11,19 @@ readme = "README.md"
 keywords = ["tui", "ratatui", "cli", "directory", "filesystem"]
 categories = ["command-line-utilities", "visualization"]
 # Keep the published tarball to what's needed to build the crate.
-exclude = ["/.github", "/AGENTS.md", "/CLAUDE.md", "/Cross.toml", "/hk.pkl", "/mise.toml", "/release-plz.toml", "/scripts", "/assets"]
+exclude = [
+  "/.github",
+  "/AGENTS.md",
+  "/CLAUDE.md",
+  "/Cross.toml",
+  "/deny.toml",
+  "/hk.pkl",
+  "/mise.toml",
+  "/release-plz.toml",
+  "/scripts",
+  "/vibe-check.toml",
+  "/assets",
+]
 
 # Media renderers are default-on, mirroring karet: `--no-default-features` drops
 # their dependency trees and routes those files to a placeholder instead.
@@ -24,6 +36,13 @@ raster = ["karet-fileview/raster"]
 images = ["raster", "karet-fileview/images"]
 # Rasterize PDF pages for the Kitty graphics path.
 pdf = ["raster", "dep:karet-pdf"]
+
+# Words the `typos` spell check would otherwise "correct": a crate name, gix's
+# `rela_path`, and an RFC 4648 base64 test vector (`fo`).
+[package.metadata.typos.default.extend-words]
+ratatui = "ratatui"
+rela = "rela"
+fo = "fo"
 
 # The binary is invoked as `tree [dir]` (note: shadows the system `tree` once installed).
 [[bin]]
@@ -45,7 +64,12 @@ hangshu = "0.1.0"
 ignore = "0.4"
 # Pure-Rust git (no external binary, no C toolchain) for the churn/status lenses.
 # Keep gix's defaults (they pull in the hash backend) and add what the lenses need.
-gix = { version = "0.90", features = ["revision", "blob-diff", "status", "dirwalk"] }
+gix = { version = "0.90", features = [
+  "revision",
+  "blob-diff",
+  "status",
+  "dirwalk",
+] }
 ratatui = "0.30.2"
 # The karet toolkit. `karet-fileview` ships only the read-only primitives (hex
 # dump, terminal image, placeholder) + `classify`; composing them with the editor
@@ -93,7 +117,9 @@ debug = false
 # `benches/walk.rs`: the sequential and parallel traversals, side by side.
 # Default features off — the HTML report pulls in a plotting stack this never
 # reads, and `cargo bench`'s own output is the evidence.
-criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "0.8.2", default-features = false, features = [
+  "cargo_bench_support",
+] }
 # Property tests for the walk: the parallel and sequential traversals are
 # asserted equivalent over generated directory trees, which is the only
 # practical way to cover the interaction of nesting, dot-entries, ignore rules
