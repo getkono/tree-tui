@@ -1,0 +1,24 @@
+# vibe-check configuration, on trial beside .github/workflows/ci.yml.
+# Keys: https://github.com/getkono/vibe-check/blob/v0.2.0/docs/configuration.md
+#
+# Every check not named here runs at its default.
+version = 1
+
+[rust]
+# Match the `test` and `lint` tasks in mise.toml.
+test = "cargo"
+features = "default"
+
+# These checks have findings that predate the trial. A baseline keeps each one
+# running and blocking on new findings, where turning it off would hide both.
+# Drop an entry once the files it names are clean.
+[baseline]
+# Formatting of Cross.toml and mise.toml.
+"repo.taplo" = true
+# SC2337 in scripts/gen-svg.sh.
+"repo.shellcheck" = true
+# SC2155 in release-plz.yml.
+"repo.actionlint" = true
+# Actions pinned by tag, broad permissions and persisted credentials in ci.yml
+# and release-plz.yml, and no Dependabot cooldown.
+"repo.zizmor" = true
