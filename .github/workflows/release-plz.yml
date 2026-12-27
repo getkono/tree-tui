@@ -42,9 +42,7 @@ jobs:
         with:
           command: release
         env:
-          # PAT (RELEASE_PLZ_TOKEN) lets the GitHub Release/tag steps run with full rights;
-          # falls back to the built-in token until the PAT secret is added.
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # No CARGO_REGISTRY_TOKEN: release-plz performs the crates.io OIDC token exchange
           # itself (only when it actually publishes), using the id-token permission above.
 
@@ -52,14 +50,22 @@ jobs:
   release-plz-pr:
     name: Release-plz PR
     runs-on: ubuntu-latest
-    if: ${{ github.repository_owner == 'getkono' }}
+    if: ${{ github.repository_owner == 'getkono' && vars.RELEASE_APP_CLIENT_ID != '' }}
     permissions:
-      contents: write # push the release branch
-      pull-requests: write # open/update the release PR
+      contents: read
     concurrency:
       group: release-plz-${{ github.ref }}
       cancel-in-progress: false
     steps:
+      # The release app opens the pull request: one opened with GITHUB_TOKEN would not start CI.
+      - name: Get a token for the release app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
@@ -72,9 +78,7 @@ jobs:
         with:
           command: release-pr
         env:
-          # A PAT (not the built-in GITHUB_TOKEN) is required for CI to run on the release PR,
-          # so branch protection can gate it. Falls back until the PAT secret is added.
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
 
   # ── Prebuilt binaries + Homebrew tap ──────────────────────────────────────
   # These run only when the release job above actually cut a release. release-plz
