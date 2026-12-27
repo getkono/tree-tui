@@ -491,9 +491,19 @@ mod tests {
 
     /// Build a scratch repository with `git`, returning false if the binary
     /// isn't available so the test skips rather than fails.
+    ///
+    /// Git exports its own location to hooks, and `GIT_DIR` takes precedence
+    /// over `-C`: inherited, these would point the commands at the repository
+    /// being pushed from instead of the scratch one.
     fn git_init(root: &Path, args: &[&[&str]]) -> bool {
         for a in args {
             let ok = std::process::Command::new("git")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .env_remove("GIT_OBJECT_DIRECTORY")
+                .env_remove("GIT_COMMON_DIR")
+                .env_remove("GIT_PREFIX")
                 .arg("-C")
                 .arg(root)
                 .args(*a)
