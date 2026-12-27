@@ -94,8 +94,8 @@ ready=0
 for _ in $(seq 1 80); do
     sleep 0.2
     frame="$(tmux capture-pane -t "$SESS" -p 2>/dev/null || true)"
-    if printf '%s' "$frame" | grep -q 'q quit' \
-        && ! printf '%s' "$frame" | grep -qiE 'scanning|computing'; then
+    if grep -q 'q quit' <<<"$frame" \
+        && ! grep -qiE 'scanning|computing' <<<"$frame"; then
         ready=1
         break
     fi
