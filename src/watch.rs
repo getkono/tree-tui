@@ -7,7 +7,7 @@
 //! the app simply runs without live refresh.
 //!
 //! Only events that can change what is on disk count (see [`is_change`]).
-//! notify's inotify backend reports *opens* too (`IN_OPEN`, as an access
+//! notify's inotify backend can report *opens* too (`IN_OPEN`, as an access
 //! event), and the re-walk itself opens every directory it lists — so counting
 //! those would make each re-walk trigger the next, forever, on an idle tree.
 
@@ -15,8 +15,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use notify_debouncer_full::notify::event::{AccessKind, AccessMode, EventKind};
-use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+use notify_debouncer_full::notify::{self, EventKindMask, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::{
+    Config, DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt,
+};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 /// Debounce window: bursts of events within this window collapse to one signal.
@@ -61,7 +63,14 @@ pub fn spawn(root: &Path) -> Option<Watch> {
         }
     };
 
-    let mut debouncer = match new_debouncer(DEBOUNCE, None, handler) {
+    // The debouncer's default mask leaves out every access event, including the
+    // close-after-write that `is_change` counts, so ask for that one as well.
+    let kinds = EventKindMask::CORE | EventKindMask::ACCESS_CLOSE;
+    let config = Config::default()
+        .with_timeout(DEBOUNCE)
+        .with_notify_config(notify::Config::default().with_event_kinds(kinds));
+
+    let mut debouncer = match new_debouncer_opt(config, handler, RecommendedCache::new()) {
         Ok(debouncer) => debouncer,
         Err(err) => {
             tracing::warn!(%err, "file watcher unavailable; live refresh disabled");
@@ -160,5 +169,24 @@ mod tests {
         std::fs::write(root.0.join("sub/new.txt"), "x").unwrap();
         let wrote = tokio::time::timeout(Duration::from_secs(3), watch.rx.recv()).await;
         assert_eq!(wrote, Ok(Some(())), "a write did not signal a change");
+    }
+
+    /// Closing a file that was open for writing signals even when no write was
+    /// reported: it is the only event inotify raises for a file changed through
+    /// a memory map. Opening without writing raises that event alone.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn closing_a_writable_file_signals_without_a_reported_write() {
+        let root = TempRoot::new("close-write");
+        let mut watch = spawn(&root.0).expect("create a watcher");
+
+        drop(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(root.0.join("sub/file.txt"))
+                .unwrap(),
+        );
+        let closed = tokio::time::timeout(Duration::from_secs(3), watch.rx.recv()).await;
+        assert_eq!(closed, Ok(Some(())), "a close after writing did not signal");
     }
 }
