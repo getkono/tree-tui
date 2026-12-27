@@ -242,4 +242,156 @@ mod tests {
         let prefix = Some(PathBuf::from("crate"));
         assert_eq!(tree_rel(loc("other/file.rs"), &prefix), None);
     }
+
+    /// A scratch repository under the system temp dir, removed on drop.
+    struct TempRepo(PathBuf);
+
+    impl TempRepo {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "tree-tui-git-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id(),
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create the temp root");
+            Self(dir)
+        }
+
+        fn write(&self, rel: &str, body: &str) {
+            let path = self.0.join(rel);
+            std::fs::create_dir_all(path.parent().expect("a parent"))
+                .expect("create a fixture directory");
+            std::fs::write(path, body).expect("write a fixture file");
+        }
+
+        fn remove(&self, rel: &str) {
+            std::fs::remove_file(self.0.join(rel)).expect("remove a fixture file");
+        }
+
+        /// Run `git` in the repository. The variables a git hook exports are
+        /// dropped, so running the suite from a hook cannot redirect these
+        /// commands at the checkout being pushed; the user's configuration is
+        /// ignored so signing or hooks cannot interfere.
+        fn git(&self, args: &[&str]) {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&self.0)
+                .args(args)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .env_remove("GIT_OBJECT_DIRECTORY")
+                .env_remove("GIT_COMMON_DIR")
+                .env_remove("GIT_PREFIX")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", self.0.join(".git/no-global-config"))
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .output()
+                .expect("run git");
+            assert!(output.status.success(), "git {args:?}: {output:?}");
+        }
+
+        fn commit_all(&self, message: &str) {
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", message]);
+        }
+    }
+
+    impl Drop for TempRepo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Whether a `git` binary exists; without one these tests skip.
+    fn has_git() -> bool {
+        std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok()
+    }
+
+    /// `(path, added, deleted, commits)` per file, sorted by path.
+    fn churn_rows(root: &Path) -> Vec<(String, u64, u64, u64)> {
+        let mut rows: Vec<_> = churn(root)
+            .into_iter()
+            .map(|(path, c)| {
+                let path = path.to_string_lossy().replace('\\', "/");
+                (path, c.added, c.deleted, c.commits)
+            })
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    #[test]
+    fn churn_sums_line_changes_over_history() {
+        if !has_git() {
+            return;
+        }
+        let repo = TempRepo::new("churn");
+        repo.git(&["init", "-q"]);
+        repo.write("crate/lib.rs", "one\ntwo\nthree\n");
+        repo.write("gone.txt", "bye\n");
+        repo.commit_all("first");
+        repo.write("crate/lib.rs", "one\n2\nthree\nfour\n");
+        repo.commit_all("second");
+        repo.remove("gone.txt");
+        repo.commit_all("third");
+
+        assert_eq!(
+            churn_rows(&repo.0),
+            vec![
+                ("crate/lib.rs".to_string(), 5, 1, 2),
+                ("gone.txt".to_string(), 1, 1, 2),
+            ]
+        );
+        assert_eq!(
+            churn_rows(&repo.0.join("crate")),
+            vec![("lib.rs".to_string(), 5, 1, 2)],
+            "a subdirectory sees only its own files, relative to itself"
+        );
+    }
+
+    #[test]
+    fn status_counts_worktree_changes_by_kind() {
+        if !has_git() {
+            return;
+        }
+        let repo = TempRepo::new("status");
+        repo.git(&["init", "-q"]);
+        for name in ["clean.txt", "edited.txt", "gone.txt"] {
+            repo.write(name, "body\n");
+        }
+        repo.write(".gitignore", "ignored.txt\n");
+        repo.commit_all("first");
+        repo.write("edited.txt", "a longer body\n");
+        repo.remove("gone.txt");
+        repo.write("ignored.txt", "x\n");
+        repo.write("new/a.txt", "x\n");
+        repo.write("new/b.txt", "x\n");
+
+        let mut rows: Vec<_> = status(&repo.0)
+            .into_iter()
+            .map(|(path, s)| {
+                let path = path.to_string_lossy().replace('\\', "/");
+                (path, s.added, s.modified, s.deleted)
+            })
+            .collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            vec![
+                ("edited.txt".to_string(), 0, 1, 0),
+                ("gone.txt".to_string(), 0, 0, 1),
+                ("new/a.txt".to_string(), 1, 0, 0),
+                ("new/b.txt".to_string(), 1, 0, 0),
+            ],
+            "untracked files are listed one by one; clean and ignored ones are not"
+        );
+    }
 }
