@@ -62,7 +62,7 @@ hangshu = "0.2.0"
 ignore = "0.4"
 # Pure-Rust git (no external binary, no C toolchain) for the churn/status lenses.
 # Keep gix's defaults (they pull in the hash backend) and add what the lenses need.
-gix = { version = "0.90", features = [
+gix = { version = "0.91", features = [
   "revision",
   "blob-diff",
   "status",
