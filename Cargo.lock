@@ -2264,9 +2264,9 @@ dependencies = [
 
 [[package]]
 name = "hangshu"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "049f82114f110afeb5ef396b4d66f9d59f50e449abd726bc12c9443f3333074a"
+checksum = "8b452fd0418579f40a11dad99cefa2fcbde4b24e98381875ad41fd3659da5569"
 dependencies = [
  "ignore",
  "memchr",

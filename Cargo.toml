@@ -55,10 +55,8 @@ crossterm = { version = "0.29", features = ["event-stream"] }
 eyre = "0.6.14"
 futures = "0.3"
 # Line counting for the code lens: languages, code/comment/blank, and which lines
-# are tests, benchmarks, examples or generated. Read from a sibling checkout until
-# its first release, because cargo cannot fetch a SHA-256 git repository. This
-# must become a version before tree-tui can merge or publish.
-hangshu = "0.1.0"
+# are tests, benchmarks, examples or generated.
+hangshu = "0.2.0"
 # Filesystem walk that honors .gitignore/.ignore (the same crate hangshu uses);
 # the tree skeleton + per-file size come from this, independent of language.
 ignore = "0.4"
