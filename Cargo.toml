@@ -61,9 +61,11 @@ hangshu = "0.2.0"
 # the tree skeleton + per-file size come from this, independent of language.
 ignore = "0.4.35"
 # Pure-Rust git (no external binary, no C toolchain) for the churn/status lenses.
-# Keep gix's defaults (they pull in the hash backend) and add what the lenses need.
+# Keep gix's defaults (they pull in the SHA-1 backend) and add what the lenses need,
+# plus `sha256` so repositories using that object format open too.
 gix = { version = "0.91", features = [
   "revision",
+  "sha256",
   "blob-diff",
   "status",
   "dirwalk",

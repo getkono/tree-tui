@@ -394,4 +394,34 @@ mod tests {
             "untracked files are listed one by one; clean and ignored ones are not"
         );
     }
+
+    #[test]
+    fn sha256_repositories_are_read_like_sha1_ones() {
+        if !has_git() {
+            return;
+        }
+        let repo = TempRepo::new("sha256");
+        repo.git(&["init", "-q", "--object-format=sha256"]);
+        repo.write("a.txt", "one\ntwo\n");
+        repo.commit_all("first");
+        repo.write("a.txt", "one\n2\nthree\n");
+        repo.commit_all("second");
+
+        assert!(is_repo(&repo.0));
+        assert_eq!(head_short_hash(&repo.0).map(|hash| hash.len()), Some(7));
+        assert_eq!(
+            repo_files(&repo.0),
+            (true, vec![PathBuf::from("a.txt")]),
+            "the index is readable"
+        );
+        assert_eq!(churn_rows(&repo.0), vec![("a.txt".to_string(), 4, 1, 2)]);
+        assert!(status(&repo.0).is_empty(), "a clean worktree");
+
+        repo.write("a.txt", "a much longer body\n");
+        repo.write("new.txt", "x\n");
+        let status = status(&repo.0);
+        assert_eq!(status.len(), 2);
+        assert_eq!(status[Path::new("a.txt")].modified, 1);
+        assert_eq!(status[Path::new("new.txt")].added, 1);
+    }
 }
